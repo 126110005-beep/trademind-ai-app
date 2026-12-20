@@ -1,11 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import { Brain, ChevronDown, ShieldCheck, TrendingUp } from "lucide-react";
 import { PriceChart } from "@/components/charts/price-chart";
-import { generateDemoCandles, demoInstrumentBySymbol } from "@/lib/market/demo-data";
+import type { Candle } from "@/lib/engine/types";
 import { STRATEGIES } from "@/lib/engine/strategies";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -21,7 +21,7 @@ const FEATURES = [
   },
   {
     title: "Paper trading by default",
-    body: "A full order pipeline — tickets, confirmations, charges preview, order state machine, audit trail — executes against simulated data. Live broker orders exist but stay switched off until you deliberately enable them.",
+    body: "A full order pipeline — tickets, confirmations, charges preview, order state machine, audit trail — executes as paper orders on real NSE prices. Live broker orders exist but stay switched off until you deliberately enable them.",
   },
   {
     title: "Risk first, always",
@@ -32,7 +32,7 @@ const FEATURES = [
 const FAQS = [
   {
     q: "Is this real trading?",
-    a: "No. TradeMind AI ships in demo/paper mode. Every price you see is simulated and labelled. Broker connections (Upstox) are supported but live order placement requires explicit platform-level and per-order opt-in, and stays off by default.",
+    a: "No. TradeMind AI is a research and paper-trading tool. Prices are real NSE/BSE data from Yahoo Finance (may be delayed). Paper orders simulate execution on those prices. Live broker placement requires explicit platform-level and per-order opt-in, and stays off by default.",
   },
   {
     q: "Does it give investment advice?",
@@ -44,7 +44,7 @@ const FAQS = [
   },
   {
     q: "Where does the market data come from?",
-    a: "Demo mode uses a deterministic simulated dataset (labelled DEMO on every screen). With an Upstox developer account you can switch quotes and candles to the official Upstox API.",
+    a: "Quotes and daily candles come from Yahoo Finance's public chart API — real NSE/BSE data, free and with no API key — labelled YAHOO_LIVE on every screen. Set DATA_SOURCE=demo for the old simulated dataset, or connect an Upstox account for live trading.",
   },
   {
     q: "Is my data safe?",
@@ -54,9 +54,24 @@ const FAQS = [
 
 function HeroChart() {
   const [mounted, setMounted] = useState(false);
+  const [candles, setCandles] = useState<Candle[]>([]);
+  const [source, setSource] = useState("");
   const reduceMotion = useReducedMotion();
-  const candles = useMemo(() => generateDemoCandles(demoInstrumentBySymbol("RELIANCE")!, 260).slice(-180), []);
-  useEffect(() => setMounted(true), []);
+  useEffect(() => {
+    setMounted(true);
+    let alive = true;
+    fetch("/api/candles/RELIANCE?timeframe=1D")
+      .then((r) => r.json())
+      .then((j: { candles?: Candle[]; source?: string }) => {
+        if (!alive) return;
+        if (Array.isArray(j.candles)) setCandles(j.candles.slice(-180));
+        setSource(j.source ?? "");
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
   if (!mounted) return <div className="h-[360px] rounded-xl border bg-card shimmer" />;
   return (
     <motion.div
@@ -68,11 +83,15 @@ function HeroChart() {
       <div className="mb-2 flex items-center justify-between px-1">
         <div>
           <p className="text-sm font-semibold">RELIANCE · NSE</p>
-          <p className="text-xs text-muted-foreground">Simulated demo data — not live prices</p>
+          <p className="text-xs text-muted-foreground">Real NSE daily prices · Yahoo Finance · may be delayed</p>
         </div>
-        <Badge variant="demo">DEMO</Badge>
+        <Badge variant={source === "DEMO_SIMULATED" ? "demo" : "success"}>{source || "REAL DATA"}</Badge>
       </div>
-      <PriceChart candles={candles} height={340} />
+      {candles.length > 0 ? (
+        <PriceChart candles={candles} height={340} />
+      ) : (
+        <div className="h-[340px] rounded-lg shimmer" />
+      )}
     </motion.div>
   );
 }
@@ -109,7 +128,7 @@ export default function LandingPage() {
       <section className="container grid items-center gap-10 py-16 lg:grid-cols-2 lg:py-24">
         <div>
           <Badge variant="secondary" className="mb-4">
-            <ShieldCheck className="h-3 w-3" aria-hidden /> Demo-first · live trading OFF by default
+            <ShieldCheck className="h-3 w-3" aria-hidden /> Real NSE data · live trading OFF by default
           </Badge>
           <h1 className="text-4xl font-bold leading-tight tracking-tight sm:text-5xl">
             Research and backtest Indian equities with{" "}
@@ -121,7 +140,7 @@ export default function LandingPage() {
             order pipeline — before a single real rupee is at stake.
           </p>
           <div className="mt-7 flex flex-wrap gap-3">
-            <Link href="/signup"><Button size="lg">Start free in demo mode</Button></Link>
+            <Link href="/signup"><Button size="lg">Start free</Button></Link>
             <Link href="/lab"><Button size="lg" variant="outline">Explore the strategy lab</Button></Link>
           </div>
           <p className="mt-4 text-xs text-muted-foreground">
@@ -193,11 +212,11 @@ export default function LandingPage() {
           <h2 className="text-2xl font-bold tracking-tight">Pricing</h2>
           <div className="mt-8 grid gap-5 md:grid-cols-3">
             {[
-              ["Demo", "Free forever", ["Simulated market data", "Unlimited backtests", "Paper trading & audit log"]],
+              ["Free", "Free forever", ["Real NSE/BSE market data", "Unlimited backtests", "Paper trading & audit log"]],
               ["Research", "Coming soon", ["Everything in Demo", "Broker market data (Upstox)", "Alerts & PDF reports"]],
               ["Advisory", "Not offered", ["TradeMind AI does not provide investment advice or managed accounts. This tier will not exist."]],
             ].map(([name, price, items]) => (
-              <div key={name as string} className={`rounded-lg border bg-card p-5 shadow-card ${name === "Demo" ? "ring-1 ring-primary" : ""}`}>
+              <div key={name as string} className={`rounded-lg border bg-card p-5 shadow-card ${name === "Free" ? "ring-1 ring-primary" : ""}`}>
                 <h3 className="font-semibold">{name as string}</h3>
                 <p className="mt-1 text-2xl font-bold">{price as string}</p>
                 <ul className="mt-4 space-y-2 text-sm text-muted-foreground">
@@ -239,7 +258,7 @@ export default function LandingPage() {
           <div className="rounded-xl border bg-primary p-8 text-center text-primary-foreground sm:p-12">
             <h2 className="text-2xl font-bold sm:text-3xl">Test your ideas before you trust them.</h2>
             <p className="mx-auto mt-3 max-w-xl opacity-90">
-              Free demo account, simulated data, paper orders — and honest metrics that try to
+              Free account, real market data, paper orders — and honest metrics that try to
               talk you out of bad strategies.
             </p>
             <Link href="/signup" className="mt-6 inline-block">
@@ -261,7 +280,7 @@ export default function LandingPage() {
             </div>
             <p className="mt-3 text-xs leading-relaxed">
               Research tool for Indian equities (NSE/BSE). Not a registered investment adviser or
-              broker. Demo data unless a broker connection is explicitly configured.
+              broker. Market data from Yahoo Finance may be delayed.
             </p>
           </div>
           <div>
@@ -277,7 +296,7 @@ export default function LandingPage() {
           <div className="rounded-lg border border-warning/40 bg-warning/10 p-4 text-xs leading-relaxed text-warning">
             <strong>Risk disclosure:</strong> investing in equities involves substantial risk of
             loss. Past performance — real or backtested — does not predict future results.
-            TradeMind AI shows simulated or historical data for education and research only.
+            TradeMind AI shows real (possibly delayed) market and historical data for education and research only.
             Consult a SEBI-registered adviser before investing. SEBI/broker compliance review is
             an external prerequisite for any live-trading use.
           </div>

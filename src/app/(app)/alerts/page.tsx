@@ -60,7 +60,7 @@ export default function AlertsPage() {
     <div className="space-y-5">
       <div className="flex items-center gap-3">
         <h1 className="text-2xl font-bold">Alerts & notifications</h1>
-        <Badge variant="demo">Checked against simulated data</Badge>
+        <Badge variant="secondary">Checked against real market data</Badge>
         {data && data.unread > 0 && (
           <Button size="sm" variant="outline" className="ml-auto" onClick={() => markRead.mutate()}>
             Mark all read ({data.unread})
@@ -94,8 +94,8 @@ export default function AlertsPage() {
             </Button>
           </div>
           <p className="text-xs text-muted-foreground sm:col-span-4">
-            Alert evaluation runs on a cron tick (every 5 minutes when deployed) against the
-            simulated feed in demo mode. RSI thresholds refer to RSI(14) on daily closes.
+            Alert evaluation runs on a cron tick (every 5 minutes when deployed) against real
+            NSE quotes (Yahoo Finance, may be delayed). RSI thresholds refer to RSI(14) on daily closes.
           </p>
         </CardContent>
       </Card>

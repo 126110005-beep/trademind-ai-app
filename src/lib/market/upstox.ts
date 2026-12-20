@@ -338,20 +338,35 @@ export class UpstoxError extends Error {
  * getBrokerAdapter — resolves the adapter for a user's connection.
  * Falls back to MockBroker whenever Upstox is not connected/credentials absent.
  */
-export async function getBrokerAdapter(): Promise<BrokerAdapter> {
-  const env = getEnv();
-  if (env.DATA_SOURCE === "upstox" && env.UPSTOX_CLIENT_ID && env.UPSTOX_CLIENT_SECRET) {
+export async function getBrokerAdapter(
+  opts: { mode?: "PAPER" | "LIVE"; userId?: string } = {}
+): Promise<BrokerAdapter> {
+  const mode = opts.mode ?? "PAPER";
+  if (mode === "LIVE") {
+    const env = getEnv();
+    if (!env.UPSTOX_CLIENT_ID || !env.UPSTOX_CLIENT_SECRET || !env.UPSTOX_REDIRECT_URI) {
+      throw new UpstoxError("NOT_CONFIGURED", "Upstox is not configured on this server");
+    }
+    const userId = opts.userId;
+    if (!userId) throw new UpstoxError("NO_USER", "Live broker adapter needs the owning user");
     const { prisma } = await import("@/lib/prisma");
     const { openToken } = await import("@/lib/crypto");
-    const { BrokerStatus } = await import("@prisma/client");
-    return new UpstoxAdapter(async () => {
-      const conn = await prisma.brokerConnection.findFirst({
-        where: { broker: "UPSTOX", status: BrokerStatus.CONNECTED },
-      });
-      if (!conn?.tokenCipher || !conn.tokenIv || !conn.tokenTag) return null;
-      return openToken({ cipher: conn.tokenCipher, iv: conn.tokenIv, tag: conn.tokenTag });
-    });
+    // Only the calling user's own connection is ever used.
+    const conn = await prisma.brokerConnection.findUnique({ where: { userId } });
+    if (
+      !conn ||
+      conn.broker !== "UPSTOX" ||
+      conn.status !== "CONNECTED" ||
+      !conn.tokenCipher ||
+      !conn.tokenIv ||
+      !conn.tokenTag
+    ) {
+      throw new UpstoxError("BROKER_NOT_CONNECTED", "Connect your Upstox account before placing live orders");
+    }
+    const token = openToken({ cipher: conn.tokenCipher, iv: conn.tokenIv, tag: conn.tokenTag });
+    return new UpstoxAdapter(async () => token);
   }
+  // Paper orders always execute on the simulated broker, never on a real one.
   const { MockBroker } = await import("./mock-broker");
   return new MockBroker();
 }

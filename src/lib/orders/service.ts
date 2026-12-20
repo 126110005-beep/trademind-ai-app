@@ -9,6 +9,7 @@ import { getBrokerAdapter } from "@/lib/market/upstox";
 import { assertTransition, canCancel, isTerminal, IllegalTransitionError } from "./state-machine";
 import { runRiskChecks } from "./risk";
 import type { Order, OrderMode, OrderSide, OrderType, ProductType } from "@prisma/client";
+import type { BrokerAdapter, Quote } from "@/lib/market/types";
 import type { SessionUser } from "@/lib/auth/session";
 
 export class OrderError extends Error {
@@ -55,11 +56,25 @@ export async function placeOrder(
     return existing;
   }
 
+  // Resolve the adapter for THIS user and THIS mode (PAPER → simulated broker,
+  // LIVE → the user's own Upstox connection).
+  let adapter: BrokerAdapter;
+  try {
+    adapter = await getBrokerAdapter({ mode: input.mode, userId: user.id });
+  } catch (e) {
+    await audit({ userId: user.id, category: "BROKER", action: "ORDER.BROKER_UNAVAILABLE", target: input.symbol, detail: { mode: input.mode }, ip });
+    throw new OrderError(409, "BROKER_NOT_READY", e instanceof Error ? e.message : "Broker is not ready");
+  }
+
   // Reference price: for LIMIT use the limit; otherwise the last quote.
   let refPrice = input.limitPrice ?? 0;
-  const adapter = await getBrokerAdapter();
   if (!refPrice) {
-    const quotes = await adapter.quote([input.symbol]);
+    let quotes: Quote[];
+    try {
+      quotes = await adapter.quote([input.symbol]);
+    } catch (e) {
+      throw new OrderError(502, "QUOTE_FAILED", e instanceof Error ? e.message : "Could not fetch a quote");
+    }
     if (!quotes[0]) throw new OrderError(400, "UNKNOWN_SYMBOL", `No market data for ${input.symbol}`);
     refPrice = quotes[0].lastPrice;
   }
@@ -69,6 +84,9 @@ export async function placeOrder(
   const account = await prisma.portfolioAccount.findUnique({ where: { userId: user.id } });
   const positions = await prisma.position.findMany({ where: { userId: user.id } });
   const grossExposureNow = positions.reduce((a, p) => a + Math.max(0, p.quantity) * p.avgPrice, 0);
+  const availableQty = positions
+    .filter((p) => p.symbol === input.symbol)
+    .reduce((a, p) => a + Math.max(0, p.quantity), 0);
 
   const risk = await runRiskChecks({
     userId: user.id,
@@ -82,6 +100,7 @@ export async function placeOrder(
     refPrice,
     grossExposureNow,
     availableCash: account?.cash ?? 0,
+    availableQty,
   });
 
   if (!risk.ok) {
@@ -231,15 +250,14 @@ export async function applyFill(
         finalAt: new Date(),
       },
     });
-    await tx.fill.create({ data: { orderId, userId, quantity: qty, price, charges } });
-
     // Ledger updates (paper mode; live mode reconciles from broker below).
+    let grossRealized = 0;
     if (o.mode === "PAPER") {
       const signedQty = o.side === "BUY" ? qty : -qty;
       const value = price * qty;
       await tx.portfolioAccount.upsert({
         where: { userId },
-        create: { userId, cash: o.side === "BUY" ? -value : value, startingCash: 1000000 },
+        create: { userId, cash: o.side === "BUY" ? -value - charges : value - charges, startingCash: 1000000 },
         update: { cash: { increment: o.side === "BUY" ? -value - charges : value - charges } },
       });
       const existing = await tx.position.findUnique({
@@ -250,36 +268,31 @@ export async function applyFill(
           data: { userId, symbol: o.symbol, product: o.product, quantity: signedQty, avgPrice: price },
         });
       } else {
-        const newQty = existing.quantity + signedQty;
-        if (newQty === 0) {
-          await tx.position.update({
-            where: { id: existing.id },
-            data: { quantity: 0, realizedPnl: { increment: o.side === "SELL" ? (price - existing.avgPrice) * qty - charges : 0 } },
-          });
-        } else if (Math.sign(newQty) === Math.sign(existing.quantity) || existing.quantity === 0) {
-          const avg =
-            (existing.avgPrice * Math.abs(existing.quantity) + price * qty) / (Math.abs(existing.quantity) + qty);
-          await tx.position.update({
-            where: { id: existing.id },
-            data: {
-              quantity: newQty,
-              avgPrice: Math.sign(existing.quantity) === Math.sign(signedQty) || existing.quantity === 0 ? avg : existing.avgPrice,
-              realizedPnl: existing.quantity > 0 && signedQty < 0 ? { increment: (price - existing.avgPrice) * qty - charges } : existing.realizedPnl,
-            },
-          });
-        } else {
-          // crossing zero
-          await tx.position.update({
-            where: { id: existing.id },
-            data: {
-              quantity: newQty,
-              avgPrice: price,
-              realizedPnl: { increment: (price - existing.avgPrice) * Math.abs(existing.quantity) - charges },
-            },
-          });
+        const oldQty = existing.quantity;
+        const sameDirection = oldQty === 0 || Math.sign(oldQty) === Math.sign(signedQty);
+        const closes = oldQty !== 0 && Math.sign(oldQty) !== Math.sign(signedQty);
+        const closedQty = closes ? Math.min(Math.abs(oldQty), qty) : 0;
+        if (closedQty > 0) {
+          grossRealized =
+            oldQty > 0
+              ? (price - existing.avgPrice) * closedQty
+              : (existing.avgPrice - price) * closedQty;
         }
+        const newQty = oldQty + signedQty;
+        const newAvg = sameDirection
+          ? (existing.avgPrice * Math.abs(oldQty) + price * qty) / (Math.abs(oldQty) + qty)
+          : price; // position closed or reversed
+        await tx.position.update({
+          where: { id: existing.id },
+          data: {
+            quantity: newQty,
+            avgPrice: newAvg,
+            ...(closedQty > 0 ? { realizedPnl: { increment: grossRealized - charges } } : {}),
+          },
+        });
       }
     }
+    await tx.fill.create({ data: { orderId, userId, quantity: qty, price, charges, realizedPnl: grossRealized } });
     return o;
   });
   // Audit AFTER the transaction commits: audit writes to the same DB and a
@@ -297,7 +310,7 @@ export async function cancelOrder(user: SessionUser, orderId: string, ip: string
   if (isTerminal(order.status)) throw new OrderError(409, "TERMINAL", "Order is already final and cannot be cancelled");
   if (!canCancel(order.status)) throw new OrderError(409, "NOT_CANCELLABLE", "Order cannot be cancelled in current state");
 
-  const adapter = await getBrokerAdapter();
+  const adapter = await getBrokerAdapter({ mode: order.mode, userId: order.userId });
   if (order.brokerOrderId) {
     const res = await adapter.cancelOrder(order.brokerOrderId);
     if (!res.ok) {
@@ -317,7 +330,7 @@ export async function cancelOrder(user: SessionUser, orderId: string, ip: string
 /**
  * Reconciler: any order stuck in a transient state for > 60s is checked with
  * the broker before ANY retry is attempted. Paper orders resolve from the
- * simulated feed; live orders query order status.
+ * paper feed; live orders query order status.
  */
 export async function reconcileStuckOrders(userId: string): Promise<number> {
   const cutoff = new Date(Date.now() - 60_000);
@@ -325,10 +338,12 @@ export async function reconcileStuckOrders(userId: string): Promise<number> {
     where: { userId, status: { in: ["PENDING_SUBMIT", "SUBMITTED"] }, createdAt: { lt: cutoff } },
   });
   let fixed = 0;
-  const adapter = await getBrokerAdapter();
   for (const order of stuck) {
     if (order.brokerOrderId) {
-      const remote = await adapter.getOrder(order.brokerOrderId).catch(() => null);
+      const adapter = await getBrokerAdapter({ mode: order.mode, userId }).catch(() => null);
+      const remote = adapter
+        ? await adapter.getOrder(order.brokerOrderId).catch(() => null)
+        : null;
       if (remote?.status === "COMPLETE" && remote.avgFillPrice) {
         await applyFill(order.id, userId, remote.avgFillPrice, remote.filledQty || order.quantity, 0, order.brokerOrderId, remote.message);
         fixed++;
@@ -372,7 +387,7 @@ export async function reconcileStuckOrders(userId: string): Promise<number> {
 
 /**
  * Paper LIMIT order matching: fills resting paper orders whose limit was
- * touched by the simulated feed. Called by the cron tick and on demand.
+ * touched by the paper feed. Called by the cron tick and on demand.
  */
 export async function processPendingPaperLimits(): Promise<number> {
   const resting = await prisma.order.findMany({
@@ -380,7 +395,8 @@ export async function processPendingPaperLimits(): Promise<number> {
     take: 100,
   });
   if (resting.length === 0) return 0;
-  const adapter = await getBrokerAdapter();
+  // Resting orders here are PAPER only, so always use the simulated broker.
+  const adapter = await getBrokerAdapter({ mode: "PAPER" });
   const symbols = [...new Set(resting.map((o) => o.symbol))];
   const quotes = await adapter.quote(symbols);
   const bySymbol = new Map(quotes.map((q) => [q.symbol, q.lastPrice]));
@@ -394,7 +410,7 @@ export async function processPendingPaperLimits(): Promise<number> {
         ...getPaperFeeConfig(),
         product: order.product,
       });
-      await applyFill(order.id, order.userId, fillPrice, order.quantity, charges.total, order.brokerOrderId, "Filled by paper market tick (simulated data)");
+      await applyFill(order.id, order.userId, fillPrice, order.quantity, charges.total, order.brokerOrderId, "Filled by paper market tick");
       filled++;
     }
   }

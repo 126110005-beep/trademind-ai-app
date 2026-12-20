@@ -1,24 +1,27 @@
-import { prisma } from "@/lib/prisma";
-import { demoInstrumentBySymbol, demoQuote, DEMO_INSTRUMENTS } from "@/lib/market/demo-data";
+import { getQuotes, getInstruments, getMarketStatus, marketDataSourceText } from "@/lib/market/data";
 import { handler, jsonOk } from "@/lib/http";
-import { getMarketStatus } from "@/lib/market/data";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const GET = handler(async () => {
+  const instruments = await getInstruments(undefined, 200);
+  const equities = instruments.filter((i) => !i.isIndex);
+  const quotes = await getQuotes(equities.map((i) => i.symbol));
+  const bySymbol = new Map(quotes.map((q) => [q.symbol, q]));
   const rows = [];
-  for (const inst of DEMO_INSTRUMENTS) {
-    if (inst.isIndex) continue;
-    const last = await prisma.candle.findFirst({ where: { symbol: inst.symbol }, orderBy: { ts: "desc" } });
-    if (!last) continue;
-    const q = demoQuote(inst, last.close);
-    const prev = await prisma.candle.findFirst({
-      where: { symbol: inst.symbol, ts: { lt: last.ts } },
-      orderBy: { ts: "desc" },
+  for (const inst of equities) {
+    const q = bySymbol.get(inst.symbol);
+    if (!q) continue;
+    rows.push({
+      symbol: inst.symbol,
+      name: inst.name,
+      sector: inst.sector,
+      lastPrice: q.lastPrice,
+      changePct: q.changePct,
+      ts: q.ts,
+      source: q.source,
     });
-    const dayChangePct = prev ? ((q.lastPrice - prev.close) / prev.close) * 100 : q.changePct;
-    rows.push({ symbol: inst.symbol, name: inst.name, sector: inst.sector, lastPrice: q.lastPrice, changePct: dayChangePct, ts: q.ts, source: q.source });
   }
   const sorted = rows.slice().sort((a, b) => b.changePct - a.changePct);
   return jsonOk({
@@ -26,7 +29,7 @@ const GET = handler(async () => {
     losers: sorted.slice(-5).reverse(),
     market: getMarketStatus(),
     asOf: new Date().toISOString(),
-    label: "Simulated demo data",
+    label: marketDataSourceText(),
   });
 });
 

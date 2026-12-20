@@ -85,7 +85,7 @@ export function StrategyLabView({ strategyId }: { strategyId: string }) {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-2xl font-bold">{strategy.name}</h1>
-        <Badge variant="demo">Signals previewed on simulated data</Badge>
+        <Badge variant="secondary">Signals previewed on real daily data</Badge>
       </div>
 
       <div className="grid gap-5 lg:grid-cols-3">

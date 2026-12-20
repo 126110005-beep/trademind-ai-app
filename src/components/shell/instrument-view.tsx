@@ -99,7 +99,9 @@ export function InstrumentView({ symbol }: { symbol: string }) {
         <div>
           <div className="flex items-center gap-3">
             <h1 className="text-2xl font-bold">{symbol}</h1>
-            <Badge variant="demo">DEMO data</Badge>
+            <Badge variant={data.source === "DEMO_SIMULATED" ? "demo" : "success"}>
+              {data.source === "DEMO_SIMULATED" ? "DEMO data" : "Real market data"}
+            </Badge>
             {data.market && <Badge variant={data.market.state === "OPEN" ? "success" : "secondary"}>{data.market.label}</Badge>}
           </div>
           <p className="mt-1 text-sm text-muted-foreground">
@@ -182,7 +184,7 @@ export function InstrumentView({ symbol }: { symbol: string }) {
 
       {/* Key stats */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <StatCard label="52-week simulated return" value={stats ? `${stats.ret52w >= 0 ? "+" : ""}${stats.ret52w.toFixed(1)}%` : "—"} />
+        <StatCard label="52-week return" value={stats ? `${stats.ret52w >= 0 ? "+" : ""}${stats.ret52w.toFixed(1)}%` : "—"} />
         <StatCard label="52-week high / low" value={stats ? `${stats.hi52w.toFixed(0)} / ${stats.lo52w.toFixed(0)}` : "—"} />
         <StatCard label="Avg daily volume" value={stats ? stats.avgVol.toLocaleString("en-IN", { maximumFractionDigits: 0 }) : "—"} />
         <StatCard label="History loaded" value={stats ? `${stats.bars} daily bars` : "—"} />

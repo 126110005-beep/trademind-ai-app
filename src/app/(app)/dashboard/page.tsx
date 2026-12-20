@@ -73,8 +73,8 @@ export default function DashboardPage() {
         ) : (
           <Skeleton className="h-6 w-40" />
         )}
-        <Badge variant="demo" className="ml-auto">
-          All data: simulated demo · refreshed {fmtDateTime(new Date())}
+        <Badge variant="secondary" className="ml-auto">
+          Real NSE data via Yahoo Finance · refreshed {fmtDateTime(new Date())}
         </Badge>
       </div>
 
@@ -106,7 +106,7 @@ export default function DashboardPage() {
                     </LineChart>
                   </ResponsiveContainer>
                 </div>
-                <p className="mt-1 text-[10px] text-muted-foreground">30-day simulated trend · DEMO</p>
+                <p className="mt-1 text-[10px] text-muted-foreground">30-day real trend</p>
               </CardContent>
             </Card>
           ) : (
@@ -168,7 +168,7 @@ export default function DashboardPage() {
 
         {/* Movers */}
         <Card>
-          <CardHeader><CardTitle className="text-base">Top movers (simulated)</CardTitle></CardHeader>
+          <CardHeader><CardTitle className="text-base">Top movers (real NSE quotes)</CardTitle></CardHeader>
           <CardContent className="grid grid-cols-2 gap-4">
             <div>
               <p className="mb-2 flex items-center gap-1 text-xs font-semibold text-success"><ArrowUp className="h-3 w-3" aria-hidden /> Gainers</p>
@@ -232,7 +232,7 @@ export default function DashboardPage() {
                 </div>
               </div>
             )}
-            <p className="mt-3 text-[10px] text-muted-foreground">Paper account · demo cash · not real money</p>
+            <p className="mt-3 text-[10px] text-muted-foreground">Paper account · paper cash · not real money</p>
           </CardContent>
         </Card>
 

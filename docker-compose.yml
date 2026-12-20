@@ -12,7 +12,7 @@ services:
       APP_URL: http://localhost:3000
       DEMO_MODE: "true"
       LIVE_TRADING_ENABLED: "false"
-      DATA_SOURCE: demo
+      DATA_SOURCE: yahoo
     volumes:
       - app-db:/app/db
     command: sh -c "npx prisma db push && npx tsx prisma/seed.ts && npm run start"

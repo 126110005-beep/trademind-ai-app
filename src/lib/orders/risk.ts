@@ -26,6 +26,7 @@ export interface RiskCheckInput {
   refPrice: number; // last known price (limit price for LIMIT orders)
   grossExposureNow: number;
   availableCash: number;
+  availableQty: number; // units of this symbol currently held (long only)
 }
 
 export async function runRiskChecks(input: RiskCheckInput): Promise<RiskCheckResult> {
@@ -71,24 +72,18 @@ export async function runRiskChecks(input: RiskCheckInput): Promise<RiskCheckRes
     detail: `post-trade ₹${Math.round(postExposure).toLocaleString("en-IN")} vs limit ₹${maxExposure.toLocaleString("en-IN")}`,
   });
 
-  // 5. Daily loss limit
+  // 5. Daily loss limit: realised P&L booked today (from fills) minus today's charges.
   const dayStart = new Date();
   dayStart.setHours(0, 0, 0, 0);
   const dayFills = await prisma.fill.findMany({
     where: { userId: input.userId, at: { gte: dayStart } },
+    select: { realizedPnl: true, charges: true },
   });
-  const dayRealized = dayFills.reduce((a, f) => a + (f.charges ? -f.charges : 0), 0);
-  // realized PnL for today from closed trades:
-  const dayOrders = await prisma.order.findMany({
-    where: { userId: input.userId, status: "FILLED", finalAt: { gte: dayStart } },
-    select: { id: true, mode: true },
-  });
-  void dayOrders;
-  const dayPnl = dayRealized; // conservative: charges only; unrealized handled in UI
+  const dayPnl = dayFills.reduce((a, f) => a + f.realizedPnl - f.charges, 0);
   checks.push({
     name: "daily_loss_limit",
     ok: dayPnl > -dailyLossLimit,
-    detail: `today's booked costs ₹${Math.abs(Math.min(0, dayPnl)).toLocaleString("en-IN")} against ₹${dailyLossLimit.toLocaleString("en-IN")} limit`,
+    detail: `today's net realised P&L ₹${Math.round(dayPnl).toLocaleString("en-IN")} against ₹${dailyLossLimit.toLocaleString("en-IN")} loss limit`,
   });
 
   // 6. Max orders per day
@@ -99,12 +94,18 @@ export async function runRiskChecks(input: RiskCheckInput): Promise<RiskCheckRes
     detail: `${ordersToday}/${maxOrdersPerDay} orders placed today`,
   });
 
-  // 7. Funds / position sanity
+  // 7. Funds / position sanity (long-only: you cannot sell what you do not hold)
   if (input.side === "BUY") {
     checks.push({
       name: "sufficient_funds",
       ok: input.availableCash >= estimatedValue,
       detail: `available ₹${Math.round(input.availableCash).toLocaleString("en-IN")}`,
+    });
+  } else {
+    checks.push({
+      name: "sufficient_holdings",
+      ok: input.quantity <= input.availableQty,
+      detail: `selling ${input.quantity} vs holding ${input.availableQty}`,
     });
   }
 

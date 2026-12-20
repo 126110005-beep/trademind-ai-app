@@ -6,6 +6,7 @@ import type { Candle } from "@/lib/engine/types";
  */
 export type DataSource =
   | "DEMO_SIMULATED"
+  | "YAHOO_LIVE"
   | "UPSTOX_LIVE"
   | "UPSTOX_DELAYED"
   | "UPSTOX_HISTORICAL";

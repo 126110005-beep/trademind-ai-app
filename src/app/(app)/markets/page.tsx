@@ -30,7 +30,7 @@ export default function MarketsPage() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-2xl font-bold">Market explorer</h1>
-        <Badge variant="demo">Simulated demo data · NSE/BSE universe</Badge>
+        <Badge variant="secondary">Real NSE data · Yahoo Finance · may be delayed</Badge>
       </div>
       <div className="relative max-w-md">
         <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
@@ -87,7 +87,7 @@ export default function MarketsPage() {
           </Table>
         </div>
       )}
-      <p className="text-xs text-muted-foreground">Prices are simulated. Day change is versus the last daily close in the demo dataset.</p>
+      <p className="text-xs text-muted-foreground">Prices are real NSE quotes from Yahoo Finance (may be delayed). Day change is versus the previous close.</p>
     </div>
   );
 }

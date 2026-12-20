@@ -18,7 +18,7 @@ const POST = handler(async () => {
     return NextResponse.json({
       demo: true,
       message:
-        "Demo mode: there is no real broker connection. The MockBroker adapter provides the full order pipeline on simulated data. To connect Upstox, set UPSTOX_CLIENT_ID/SECRET/REDIRECT_URI and LIVE_TRADING_ENABLED=true in .env, then redeploy.",
+        "Paper mode: there is no real broker connection. Paper orders use real market prices from Yahoo Finance; no real order reaches an exchange. To connect Upstox, set UPSTOX_CLIENT_ID/SECRET/REDIRECT_URI and LIVE_TRADING_ENABLED=true in .env, then redeploy.",
     });
   }
   const url = upstoxAuthorizeUrl(crypto.randomUUID());

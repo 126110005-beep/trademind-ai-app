@@ -39,7 +39,7 @@ export default function PortfolioPage() {
     <div className="space-y-5">
       <div className="flex items-center gap-3">
         <h1 className="text-2xl font-bold">Portfolio</h1>
-        <Badge variant="demo">Paper account · demo cash</Badge>
+        <Badge variant="secondary">Paper account · paper cash</Badge>
         {data?.lastReconciledAt && (
           <span className="ml-auto text-xs text-muted-foreground">
             Last reconciled: {fmtDateTime(data.lastReconciledAt)}
@@ -147,7 +147,7 @@ export default function PortfolioPage() {
 
       {/* Recent fills */}
       <Card>
-        <CardHeader><CardTitle className="text-base">Recent fills (simulated executions)</CardTitle></CardHeader>
+        <CardHeader><CardTitle className="text-base">Recent fills (paper executions)</CardTitle></CardHeader>
         <CardContent className="p-0">
           {(data?.recentFills.length ?? 0) === 0 ? (
             <p className="px-4 pb-4 text-sm text-muted-foreground">No fills yet.</p>

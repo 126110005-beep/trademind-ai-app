@@ -230,6 +230,7 @@ model Fill {
   quantity  Int
   price     Float
   charges   Float    @default(0)
+  realizedPnl Float  @default(0) // gross realised P&L booked by this fill (0 when opening)
   at        DateTime @default(now())
   order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)

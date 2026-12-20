@@ -6,6 +6,7 @@ import { getCandles, getQuotes } from "@/lib/market/data";
 import { processPendingPaperLimits } from "@/lib/orders/service";
 import { handler, jsonOk } from "@/lib/http";
 import { logger } from "@/lib/log";
+import { safeEqual } from "@/lib/crypto";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -13,16 +14,18 @@ export const maxDuration = 60;
 
 /**
  * Cron tick: alert evaluation + paper limit-order matching.
- * Protected by CRON_SECRET (Authorization: Bearer <CRON_SECRET>) when set.
+ * Protected by CRON_SECRET (Authorization: Bearer <CRON_SECRET>); fails closed when unset.
  * Wired to Vercel Cron every 5 minutes (see vercel.json) or GitHub Actions.
  */
 const GET = handler(async (req: NextRequest) => {
+  // Fail closed: the tick must never run without a configured secret.
   const secret = getEnv().CRON_SECRET;
-  if (secret) {
-    const auth = req.headers.get("authorization");
-    if (auth !== `Bearer ${secret}`) {
-      return jsonOk({ error: { code: "UNAUTHORIZED", message: "Bad cron secret" } }, { status: 401 });
-    }
+  if (!secret) {
+    return jsonOk({ error: { code: "CRON_NOT_CONFIGURED", message: "CRON_SECRET is not set on the server" } }, { status: 503 });
+  }
+  const auth = req.headers.get("authorization") ?? "";
+  if (!safeEqual(auth, `Bearer ${secret}`)) {
+    return jsonOk({ error: { code: "UNAUTHORIZED", message: "Bad cron secret" } }, { status: 401 });
   }
 
   const filled = await processPendingPaperLimits();
@@ -68,7 +71,7 @@ const GET = handler(async (req: NextRequest) => {
           data: {
             userId: alert.userId,
             title: `Alert: ${alert.symbol}`,
-            body: `${alert.kind === "PRICE_ABOVE" || alert.kind === "PRICE_BELOW" ? "Price" : "RSI(14)"} is ${value.toFixed(2)} — crossed your ${alert.kind.replace("_", " ").toLowerCase()} threshold of ${alert.threshold}. (Simulated demo data)`,
+            body: `${alert.kind === "PRICE_ABOVE" || alert.kind === "PRICE_BELOW" ? "Price" : "RSI(14)"} is ${value.toFixed(2)} — crossed your ${alert.kind.replace("_", " ").toLowerCase()} threshold of ${alert.threshold}.`,
           },
         });
       }

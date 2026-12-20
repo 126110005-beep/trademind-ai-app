@@ -35,7 +35,7 @@ export default function OnboardingPage() {
 
   const steps = [
     { title: "Verify email", body: "Demo mode surfaces verification links in-app (no real emails sent)." },
-    { title: "Explore markets", body: "Search instruments, read charts with overlays — everything labelled simulated." },
+    { title: "Explore markets", body: "Search instruments, read charts with overlays — prices are real NSE data from Yahoo Finance." },
     { title: "Backtest a strategy", body: "The Strategy Lab explains every rule and charges Indian brokerage, STT, GST & stamp duty." },
     { title: "Paper trade", body: "Place orders with explicit confirmation; watch the order state machine and audit trail." },
   ];
@@ -70,7 +70,7 @@ export default function OnboardingPage() {
         <CardContent className="space-y-4">
           <ul className="list-disc space-y-1.5 pl-4 text-sm leading-relaxed text-warning/90">
             <li>TradeMind AI is a <b>research and education tool</b>. It is not a SEBI-registered investment adviser and gives no personalised advice.</li>
-            <li>All market data in demo mode is <b>simulated</b>. Backtests use historical/simulated data with known limitations (survivorship bias, regime change) and <b>do not predict future returns</b>.</li>
+            <li>Market prices and daily candles are <b>real NSE data from Yahoo Finance</b> (may be delayed). Backtests use historical data with known limitations (survivorship bias, regime change) and <b>do not predict future returns</b>.</li>
             <li>Investing in equities involves the <b>risk of losing money</b>. No strategy, indicator or backtest eliminates that risk, and nothing here guarantees returns.</li>
             <li>Paper trading does not replicate real market microstructure (liquidity gaps, partial fills, margin calls).</li>
             <li>Live trading (if ever enabled) requires broker approval, platform opt-in, and your explicit per-order confirmation. Treat SEBI compliance as an external gate.</li>

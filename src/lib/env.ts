@@ -17,7 +17,8 @@ const EnvSchema = z.object({
     .string()
     .default("true")
     .transform((v) => v === "true"),
-  DATA_SOURCE: z.enum(["demo", "upstox"]).default("demo"),
+  // yahoo = real NSE/BSE market data from Yahoo Finance (free, no key)
+  DATA_SOURCE: z.enum(["yahoo", "demo", "upstox"]).default("yahoo"),
   MAIL_FROM: z.string().default("TradeMind AI <no-reply@trademind.local>"),
   SMTP_URL: z.string().optional(),
   UPSTOX_CLIENT_ID: z.string().optional(),

@@ -82,8 +82,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </span>
             TradeMind&nbsp;AI
           </Link>
-          <Badge variant="demo" className="hidden sm:inline-flex">
-            <Activity className="h-3 w-3" aria-hidden /> Demo / paper mode
+          <Badge variant="secondary" className="hidden sm:inline-flex">
+            <Activity className="h-3 w-3" aria-hidden /> Real NSE data · paper trading
           </Badge>
           <div className="ml-auto flex items-center gap-1.5">
             <button
@@ -155,8 +155,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </ul>
           </nav>
           <div className="mx-4 mt-6 rounded-lg border bg-warning/10 p-3 text-[11px] leading-relaxed text-warning">
-            <strong className="font-semibold">Research tool — not advice.</strong> All prices shown are
-            simulated demo data. Live trading is disabled by default.
+            <strong className="font-semibold">Research tool — not advice.</strong> Prices are real NSE/BSE
+            data from Yahoo Finance (may be delayed). Paper trading only; live trading is off by default.
           </div>
         </aside>
 

@@ -78,9 +78,9 @@ export default function BrokerPage() {
 
           {data?.demoMode ? (
             <div className="rounded-md border border-warning/40 bg-warning/10 p-3 text-sm text-warning">
-              <b>Demo mode:</b> no real broker connection exists. Orders execute on the MockBroker
-              adapter against simulated prices — the full order pipeline, state machine and audit
-              trail are identical. To enable Upstox: set <code>UPSTOX_CLIENT_ID</code>,{" "}
+              <b>Paper mode:</b> no real broker connection exists. Orders execute on the paper
+              broker against real market prices (Yahoo Finance) — the full order pipeline, state
+              machine and audit trail are identical, but no real order reaches an exchange. To enable Upstox: set <code>UPSTOX_CLIENT_ID</code>,{" "}
               <code>UPSTOX_CLIENT_SECRET</code>, <code>UPSTOX_REDIRECT_URI</code> in .env and set{" "}
               <code>LIVE_TRADING_ENABLED=true</code> (plus per-user opt-in) — see DEPLOY.md.
             </div>

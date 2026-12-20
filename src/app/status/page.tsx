@@ -1,5 +1,5 @@
-import { checkEnv, isDemoMode } from "@/lib/env";
-import { getMarketStatus } from "@/lib/market/data";
+import { checkEnv } from "@/lib/env";
+import { getMarketStatus, marketDataSourceText } from "@/lib/market/data";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 
@@ -13,7 +13,7 @@ export default function StatusPage() {
     { name: "Web app", state: "operational", detail: "Next.js server responding" },
     { name: "Database", state: env.ok ? "operational" : "degraded", detail: "SQLite (demo) / Postgres (Supabase)" },
     { name: "Configuration", state: env.ok ? "operational" : "degraded", detail: env.ok ? "All required env vars valid" : env.errors.join("; ") },
-    { name: "Market data", state: "info", detail: isDemoMode() ? "DEMO_SIMULATED feed (deterministic, labelled)" : "Broker feed configured" },
+    { name: "Market data", state: "info", detail: `${marketDataSourceText()} — ${marketDataSourceText().startsWith("Simulated") ? "DEMO_SIMULATED" : "real prices"}` },
     { name: "Order pipeline", state: "info", detail: "Paper mode active; live trading disabled by default" },
   ];
 

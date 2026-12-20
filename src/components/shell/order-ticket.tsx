@@ -122,7 +122,7 @@ export function OrderTicketDialog({
         <DialogHeader>
           <DialogTitle>Order ticket — {symbol}</DialogTitle>
           <DialogDescription>
-            <Badge variant="demo">Paper mode · simulated data</Badge>{" "}
+            <Badge variant="secondary">Paper mode · real market prices</Badge>{" "}
             Live orders are disabled platform-wide unless explicitly enabled.
           </DialogDescription>
         </DialogHeader>

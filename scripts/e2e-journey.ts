@@ -133,7 +133,7 @@ async function main() {
   // ---------- chart data ----------
   {
     const c = await req(jar(), "GET", "/api/candles/INFY?timeframe=1D");
-    check("candles served with DEMO source", c.status === 200 && c.data.source === "DEMO_SIMULATED" && c.data.candles.length > 500);
+    check("candles served with a labelled source", c.status === 200 && ["YAHOO_LIVE", "DEMO_SIMULATED"].includes(c.data.source) && c.data.candles.length > 500);
     check("candle data integrity (high >= low, close within range)", c.data.candles.every((x: any) => x.high >= x.low && x.close >= x.low && x.close <= x.high));
   }
 

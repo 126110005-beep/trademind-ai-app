@@ -15,10 +15,10 @@ import type {
 /**
  * MockBroker — the PAPER trading adapter.
  *
- * Executes against the DEMO_SIMULATED price feed with the same order
- * semantics as a real broker (accept / reject / fill / cancel) so the whole
- * order pipeline, state machine and audit trail work with zero credentials.
- * Orders it produces are ALWAYS labelled demo downstream.
+ * Executes against the current market price feed (real NSE quotes by default)
+ * with the same order semantics as a real broker (accept / reject / fill /
+ * cancel) so the whole order pipeline, state machine and audit trail work with
+ * zero credentials. Orders it produces are ALWAYS labelled PAPER downstream.
  */
 
 const SLIPPAGE_PCT = 0.05; // paper-market impact
@@ -27,7 +27,7 @@ export class MockBroker implements BrokerAdapter {
   readonly id = "MOCK";
   readonly name = "Paper Broker (Demo)";
   readonly mode = "PAPER" as const;
-  readonly dataSource = "DEMO_SIMULATED" as const;
+  readonly dataSource = "YAHOO_LIVE" as const;
 
   async instruments(): Promise<InstrumentInfo[]> {
     return getInstruments(undefined, 200);
@@ -54,7 +54,7 @@ export class MockBroker implements BrokerAdapter {
       return {
         brokerOrderId: `MOCK-${Date.now().toString(36).toUpperCase()}`,
         status: "COMPLETE",
-        message: "Filled (paper execution on simulated data)",
+        message: "Filled (paper execution at the current market price)",
         filled: true,
         avgFillPrice: fillPrice,
         filledQty: req.quantity,

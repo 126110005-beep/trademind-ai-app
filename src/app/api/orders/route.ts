@@ -25,6 +25,9 @@ const POST = handler(async (req: NextRequest) => {
   // Defence in depth: even if the UI allowed it, live orders are rejected at
   // the API unless the platform flag is set. Default is PAPER.
   const mode = body.mode === "LIVE" && isLiveTradingEnabled() ? "LIVE" : "PAPER";
+  if (mode === "LIVE" && body.orderType !== "LIMIT") {
+    throw new ApiError(422, "LIVE_LIMIT_ONLY", "Live orders must be LIMIT orders");
+  }
 
   const order = await placeOrder(
     user,
