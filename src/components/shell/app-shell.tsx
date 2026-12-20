@@ -4,16 +4,17 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
-  Activity, Bell, BookOpen, Brain, ChartCandlestick, CircleUser,
-  FlaskConical, LayoutDashboard, LineChart, LogOut, Menu, Moon,
-  Settings, ShieldAlert, Sun, Wallet, X,
+  Bell, BookOpen, ChartCandlestick, CircleUser, FlaskConical,
+  LayoutDashboard, LineChart, LogOut, Menu, Moon, Search, Settings,
+  ShieldAlert, Sun, Wallet, X,
 } from "lucide-react";
 import { useTheme } from "@/components/theme";
 import { api } from "@/lib/client/api";
 import { cn } from "@/lib/utils";
-import { Badge } from "@/components/ui/badge";
 import { KeyboardShortcuts } from "@/components/shell/keyboard-shortcuts";
+import { Brand } from "@/components/brand";
 
 interface MeResponse {
   user: { id: string; email: string; name: string; emailVerified: boolean; riskAcknowledged: boolean; killSwitch: boolean };
@@ -31,6 +32,22 @@ const NAV = [
   { href: "/settings", label: "Settings", icon: Settings },
 ];
 
+const MOBILE_NAV = [NAV[0], NAV[1], NAV[2], NAV[4], NAV[8]];
+
+const TITLES: Record<string, string> = {
+  "/dashboard": "Dashboard",
+  "/markets": "Markets",
+  "/lab": "Strategy Lab",
+  "/backtests": "Backtests",
+  "/portfolio": "Portfolio",
+  "/alerts": "Alerts",
+  "/audit": "Audit Log",
+  "/broker": "Broker",
+  "/settings": "Settings",
+  "/trade": "Trade",
+  "/onboarding": "Welcome",
+};
+
 function useSession() {
   return useQuery<MeResponse>({
     queryKey: ["me"],
@@ -39,20 +56,27 @@ function useSession() {
   });
 }
 
+function openCommandPalette() {
+  if (typeof window !== "undefined") window.dispatchEvent(new Event("tm:open-command"));
+}
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const { theme, setTheme } = useTheme();
   const { data } = useSession();
   const [menuOpen, setMenuOpen] = useState(false);
-  const [notifOpen, setNotifOpen] = useState(false);
+  const reduce = useReducedMotion();
 
-  // Redirect unauthenticated users to login (client gate; server APIs also enforce).
   useEffect(() => {
     if (data === undefined) return;
     const err = (data as unknown as { error?: unknown });
     void err;
   }, [data]);
+
+  useEffect(() => {
+    setMenuOpen(false);
+  }, [pathname]);
 
   const logout = async () => {
     await api("/api/auth/logout", { method: "POST" });
@@ -60,141 +84,172 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     router.refresh();
   };
 
-  const mobileNav = NAV.slice(0, 4);
+  const section = NAV.find((item) => pathname === item.href || pathname.startsWith(item.href + "/"));
+  const pageTitle = section?.label ?? TITLES[Object.keys(TITLES).find((k) => pathname.startsWith(k)) ?? ""] ?? "Workspace";
+
+  const isActive = (href: string) => pathname === href || pathname.startsWith(href + "/");
 
   return (
     <div className="min-h-dvh">
       <KeyboardShortcuts />
+
       {/* Top bar */}
-      <header className="sticky top-0 z-40 border-b bg-card/90 backdrop-blur supports-[backdrop-filter]:bg-card/75">
-        <div className="container flex h-14 items-center gap-3">
+      <header className="sticky top-0 z-40 border-b border-border/70 bg-background/75 backdrop-blur-xl supports-[backdrop-filter]:bg-background/60">
+        <div className="container flex h-16 items-center gap-3">
           <button
-            className="mr-1 rounded-md p-2 hover:bg-secondary lg:hidden"
+            className="mr-0.5 grid h-9 w-9 place-items-center rounded-xl border border-border/70 bg-card/60 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground lg:hidden"
             onClick={() => setMenuOpen(!menuOpen)}
             aria-label="Open menu"
             aria-expanded={menuOpen}
           >
-            {menuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+            {menuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
           </button>
-          <Link href="/dashboard" className="flex items-center gap-2 font-bold">
-            <span className="grid h-7 w-7 place-items-center rounded-lg bg-primary text-primary-foreground">
-              <Brain className="h-4 w-4" aria-hidden />
-            </span>
-            TradeMind&nbsp;AI
+          <Link href="/dashboard" className="shrink-0" aria-label="TradeMind AI dashboard">
+            <Brand markClassName="h-8 w-8" />
           </Link>
-          <Badge variant="secondary" className="hidden sm:inline-flex">
-            <Activity className="h-3 w-3" aria-hidden /> Real NSE data · paper trading
-          </Badge>
+          <span className="mx-2 hidden h-5 w-px bg-border lg:block" />
+          <span className="hidden text-sm font-medium text-muted-foreground lg:block">{pageTitle}</span>
+          <span className="ml-1 hidden items-center gap-1.5 rounded-full border border-success/20 bg-success/10 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-[0.1em] text-success xl:inline-flex">
+            <span className="relative flex h-1.5 w-1.5"><span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-success opacity-60" /><span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-success" /></span>
+            Real NSE data · paper trading
+          </span>
+
           <div className="ml-auto flex items-center gap-1.5">
             <button
+              onClick={openCommandPalette}
+              className="group hidden h-9 items-center gap-2 rounded-xl border border-border/70 bg-card/60 px-3 text-xs text-muted-foreground transition-all hover:border-primary/35 hover:text-foreground sm:flex"
+              aria-label="Open command palette"
+            >
+              <Search className="h-3.5 w-3.5 transition-colors group-hover:text-primary" />
+              <span className="pr-6">Search instruments…</span>
+              <kbd className="rounded-md border border-border bg-muted px-1.5 py-0.5 font-sans text-[10px] font-semibold">Ctrl K</kbd>
+            </button>
+            <button
               onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-              className="rounded-md p-2 hover:bg-secondary"
+              className="grid h-9 w-9 place-items-center rounded-xl text-muted-foreground transition-all hover:bg-secondary hover:text-foreground"
               aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
             >
-              {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+              <AnimatePresence mode="wait" initial={false}>
+                <motion.span key={theme === "dark" ? "sun" : "moon"} initial={{ rotate: -60, opacity: 0 }} animate={{ rotate: 0, opacity: 1 }} exit={{ rotate: 60, opacity: 0 }} transition={{ duration: 0.18 }} className="grid place-items-center">
+                  {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+                </motion.span>
+              </AnimatePresence>
             </button>
-            <Link
-              href="/alerts"
-              className="relative rounded-md p-2 hover:bg-secondary"
-              aria-label="Notifications"
-              onClick={() => setNotifOpen(false)}
-            >
+            <Link href="/alerts" className="relative grid h-9 w-9 place-items-center rounded-xl text-muted-foreground transition-all hover:bg-secondary hover:text-foreground" aria-label="Notifications">
               <Bell className="h-4 w-4" />
+              <span className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-primary ring-2 ring-background" />
             </Link>
             <button
               onClick={logout}
-              className="rounded-md p-2 hover:bg-secondary"
+              className="grid h-9 w-9 place-items-center rounded-xl text-muted-foreground transition-all hover:bg-danger/10 hover:text-danger"
               aria-label="Sign out"
               title={`Sign out ${data?.user.email ?? ""}`}
             >
               <LogOut className="h-4 w-4" />
             </button>
+            <span className="mx-1 hidden h-5 w-px bg-border sm:block" />
+            <UserChip compact />
           </div>
         </div>
-        {menuOpen && (
-          <nav className="border-t bg-card p-3 lg:hidden" aria-label="Main menu">
-            <ul className="grid gap-1">
-              {NAV.map((item) => (
-                <li key={item.href}>
-                  <Link
-                    href={item.href}
-                    className={cn(
-                      "flex items-center gap-3 rounded-md px-3 py-2 text-sm hover:bg-secondary",
-                      pathname.startsWith(item.href) && "bg-accent text-accent-foreground font-medium"
-                    )}
-                    onClick={() => setMenuOpen(false)}
-                  >
-                    <item.icon className="h-4 w-4" aria-hidden /> {item.label}
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </nav>
-        )}
+
+        <AnimatePresence>
+          {menuOpen && (
+            <motion.nav initial={{ height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden border-t border-border/70 bg-card/95 lg:hidden" aria-label="Main menu">
+              <ul className="grid gap-1 p-3">
+                {NAV.map((item) => (
+                  <li key={item.href}>
+                    <Link
+                      href={item.href}
+                      className={cn(
+                        "flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground",
+                        isActive(item.href) && "bg-accent font-semibold text-accent-foreground"
+                      )}
+                      onClick={() => setMenuOpen(false)}
+                    >
+                      <item.icon className="h-4 w-4" aria-hidden /> {item.label}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </motion.nav>
+          )}
+        </AnimatePresence>
       </header>
 
-      <div className="container flex">
+      <div className="mx-auto flex w-full max-w-[1480px]">
         {/* Desktop sidebar */}
-        <aside className="sticky top-14 hidden h-[calc(100dvh-3.5rem)] w-52 shrink-0 border-r py-4 lg:block">
-          <nav aria-label="Main navigation">
-            <ul className="grid gap-1 px-2">
-              {NAV.map((item) => (
-                <li key={item.href}>
-                  <Link
-                    href={item.href}
-                    className={cn(
-                      "flex items-center gap-3 rounded-md px-3 py-2 text-sm text-muted-foreground hover:bg-secondary hover:text-foreground",
-                      (pathname === item.href || pathname.startsWith(item.href + "/")) &&
-                        "bg-accent font-medium text-accent-foreground"
-                    )}
-                  >
-                    <item.icon className="h-4 w-4" aria-hidden /> {item.label}
-                  </Link>
-                </li>
-              ))}
+        <aside className="sticky top-16 hidden h-[calc(100dvh-4rem)] w-60 shrink-0 flex-col border-r border-border/60 py-6 lg:flex">
+          <nav aria-label="Main navigation" className="flex min-h-0 flex-1 flex-col px-4">
+            <p className="px-3 text-[10px] font-bold uppercase tracking-[0.16em] text-muted-foreground/70">Workspace</p>
+            <ul className="mt-3 grid gap-1">
+              {NAV.map((item) => {
+                const active = isActive(item.href);
+                return (
+                  <li key={item.href}>
+                    <Link
+                      href={item.href}
+                      className={cn(
+                        "group relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition-all duration-200",
+                        active
+                          ? "bg-[linear-gradient(135deg,hsl(var(--primary)/0.16),hsl(var(--primary)/0.04))] font-semibold text-foreground shadow-[inset_0_0_0_1px_hsl(var(--primary)/0.2)]"
+                          : "text-muted-foreground hover:bg-secondary/70 hover:text-foreground"
+                      )}
+                    >
+                      {active && (
+                        <motion.span layoutId="sidebar-active" className="absolute -left-4 top-1/2 h-5 w-1 -translate-y-1/2 rounded-r-full bg-primary" transition={{ type: "spring", stiffness: 420, damping: 36 }} />
+                      )}
+                      <item.icon className={cn("h-[18px] w-[18px] transition-transform duration-200 group-hover:scale-110", active && "text-primary")} aria-hidden />
+                      {item.label}
+                      {active && <span className="ml-auto h-1.5 w-1.5 rounded-full bg-primary" />}
+                    </Link>
+                  </li>
+                );
+              })}
             </ul>
+            <div className="mt-auto space-y-3 pt-6">
+              <div className="rounded-2xl border border-warning/25 bg-warning/[0.07] p-3.5 text-[11px] leading-relaxed text-warning">
+                <strong className="font-semibold">Research tool — not advice.</strong> Prices are real NSE/BSE data from Yahoo Finance and may be delayed. Paper trading only; live trading is off by default.
+              </div>
+              <UserChip />
+            </div>
           </nav>
-          <div className="mx-4 mt-6 rounded-lg border bg-warning/10 p-3 text-[11px] leading-relaxed text-warning">
-            <strong className="font-semibold">Research tool — not advice.</strong> Prices are real NSE/BSE
-            data from Yahoo Finance (may be delayed). Paper trading only; live trading is off by default.
-          </div>
         </aside>
 
-        <main className="min-w-0 flex-1 pb-20 pt-6 lg:pb-10">{children}</main>
+        <main className="min-w-0 flex-1 px-4 pb-28 pt-6 sm:px-6 lg:px-8 lg:pb-12">
+          <motion.div
+            key={pathname}
+            initial={reduce ? false : { opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+          >
+            {children}
+          </motion.div>
+        </main>
       </div>
 
       {/* Mobile bottom nav */}
-      <nav
-        className="fixed inset-x-0 bottom-0 z-40 border-t bg-card/95 backdrop-blur lg:hidden"
-        aria-label="Primary"
-      >
-        <ul className="grid grid-cols-5">
-          {mobileNav.map((item) => (
-            <li key={item.href}>
-              <Link
-                href={item.href}
-                className={cn(
-                  "flex flex-col items-center gap-1 py-2 text-[10px] text-muted-foreground",
-                  pathname.startsWith(item.href) && "text-primary"
-                )}
-              >
-                <item.icon className="h-5 w-5" aria-hidden />
-                {item.label.split(" ")[0]}
-              </Link>
-            </li>
-          ))}
-          <li>
-            <Link
-              href="/portfolio"
-              className={cn(
-                "flex flex-col items-center gap-1 py-2 text-[10px] text-muted-foreground",
-                pathname.startsWith("/portfolio") && "text-primary"
-              )}
-            >
-              <Wallet className="h-5 w-5" aria-hidden />
-              Portfolio
-            </Link>
-          </li>
+      <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-border/70 bg-card/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl lg:hidden" aria-label="Primary">
+        <ul className="mx-auto grid max-w-lg grid-cols-5">
+          {MOBILE_NAV.map((item) => {
+            const active = isActive(item.href);
+            return (
+              <li key={item.href}>
+                <Link
+                  href={item.href}
+                  className={cn(
+                    "relative flex flex-col items-center gap-1 py-2.5 text-[10px] font-medium transition-colors",
+                    active ? "text-primary" : "text-muted-foreground"
+                  )}
+                >
+                  {active && <motion.span layoutId="mobile-active" className="absolute inset-x-4 top-0 h-0.5 rounded-full bg-primary" />}
+                  <span className={cn("grid h-8 w-12 place-items-center rounded-xl transition-colors", active && "bg-primary/10")}>
+                    <item.icon className="h-[18px] w-[18px]" aria-hidden />
+                  </span>
+                  {item.label.split(" ")[0]}
+                </Link>
+              </li>
+            );
+          })}
         </ul>
       </nav>
     </div>
@@ -202,13 +257,41 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 }
 
 /** Small helper used across pages to show the signed-in identity. */
-export function UserChip() {
+export function UserChip({ compact = false }: { compact?: boolean }) {
   const { data } = useSession();
-  if (!data) return null;
+  if (!data?.user) {
+    return compact ? <span className="hidden h-9 w-9 rounded-xl bg-muted sm:block" /> : null;
+  }
+  const initials = data.user.name
+    .split(" ")
+    .map((p) => p[0])
+    .filter(Boolean)
+    .slice(0, 2)
+    .join("")
+    .toUpperCase();
+  if (compact) {
+    return (
+      <span className="hidden items-center gap-2 sm:flex" title={data.user.email}>
+        <span className="grid h-9 w-9 place-items-center rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 text-[11px] font-bold text-white shadow-md shadow-indigo-500/25">
+          {initials || <CircleUser className="h-4 w-4" />}
+        </span>
+        <span className="hidden max-w-[110px] flex-col leading-tight xl:flex">
+          <span className="truncate text-xs font-semibold">{data.user.name}</span>
+          <span className="truncate text-[10px] text-muted-foreground">{data.user.email}</span>
+        </span>
+      </span>
+    );
+  }
   return (
-    <span className="inline-flex items-center gap-1.5 text-sm text-muted-foreground">
-      <CircleUser className="h-4 w-4" aria-hidden /> {data.user.name}
-    </span>
+    <div className="flex items-center gap-3 rounded-2xl border border-border/70 bg-card/70 p-2.5">
+      <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 text-[11px] font-bold text-white shadow-md shadow-indigo-500/25">
+        {initials || <CircleUser className="h-4 w-4" />}
+      </span>
+      <div className="min-w-0">
+        <p className="truncate text-xs font-semibold">{data.user.name}</p>
+        <p className="truncate text-[10px] text-muted-foreground">{data.user.email}</p>
+      </div>
+    </div>
   );
 }
 

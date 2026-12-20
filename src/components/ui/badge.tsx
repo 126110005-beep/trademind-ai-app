@@ -4,17 +4,17 @@ import { cn } from "@/lib/utils";
 import { ArrowUpRight, ArrowDownRight, Minus } from "lucide-react";
 
 const badgeVariants = cva(
-  "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-semibold transition-colors",
+  "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold tracking-wide transition-colors [&_svg]:size-3 [&_svg]:shrink-0",
   {
     variants: {
       variant: {
-        default: "border-transparent bg-primary/15 text-primary",
-        secondary: "border-transparent bg-secondary text-secondary-foreground",
-        outline: "text-foreground",
-        success: "border-transparent bg-success/15 text-success",
-        danger: "border-transparent bg-danger/15 text-danger",
-        warning: "border-transparent bg-warning/15 text-warning",
-        demo: "border-transparent bg-warning/15 text-warning",
+        default: "border-primary/20 bg-primary/10 text-primary",
+        secondary: "border-border/70 bg-secondary/80 text-secondary-foreground",
+        outline: "border-border text-foreground",
+        success: "border-success/20 bg-success/10 text-success",
+        danger: "border-danger/20 bg-danger/10 text-danger",
+        warning: "border-warning/25 bg-warning/10 text-warning",
+        demo: "border-warning/25 bg-warning/10 text-warning",
       },
     },
     defaultVariants: { variant: "default" },

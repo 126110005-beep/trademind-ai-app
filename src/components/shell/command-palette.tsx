@@ -4,11 +4,13 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
 import { CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "cmdk";
+import { Search, TrendingUp } from "lucide-react";
 import { api } from "@/lib/client/api";
 import type { InstrumentInfo } from "@/lib/market/types";
 
 /**
  * Global command palette (Ctrl/Cmd+K): jump to pages and search instruments.
+ * Opens from the keyboard or from the header search button.
  */
 export function CommandPalette() {
   const router = useRouter();
@@ -21,8 +23,13 @@ export function CommandPalette() {
         setOpen((v) => !v);
       }
     };
+    const onOpen = () => setOpen(true);
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("tm:open-command", onOpen);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("tm:open-command", onOpen);
+    };
   }, []);
 
   const { data } = useQuery({
@@ -54,9 +61,16 @@ export function CommandPalette() {
   };
 
   return (
-    <CommandDialog open={open} onOpenChange={setOpen} className="rounded-lg border shadow-pop">
-      <CommandInput placeholder="Search instruments or pages…" />
-      <CommandList>
+    <CommandDialog
+      open={open}
+      onOpenChange={setOpen}
+      className="overflow-hidden rounded-2xl border border-border/80 bg-card p-0 shadow-pop"
+    >
+      <div className="flex items-center gap-2.5 border-b border-border/70 px-4">
+        <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
+        <CommandInput placeholder="Search instruments or pages…" className="h-12" />
+      </div>
+      <CommandList className="max-h-[360px]">
         <CommandEmpty>No results.</CommandEmpty>
         <CommandGroup heading="Pages">
           {pages.map(([label, href]) => (
@@ -69,9 +83,10 @@ export function CommandPalette() {
           <CommandGroup heading="Instruments">
             {data.instruments.slice(0, 40).map((i) => (
               <CommandItem key={i.symbol} onSelect={() => go(`/markets/${encodeURIComponent(i.symbol)}`)}>
-                <span className="font-medium">{i.symbol}</span>
-                <span className="text-muted-foreground">· {i.name}</span>
-                <span className="ml-auto text-xs text-muted-foreground">{i.exchange}</span>
+                <TrendingUp className="h-3.5 w-3.5 text-primary" />
+                <span className="font-semibold">{i.symbol}</span>
+                <span className="truncate text-muted-foreground">· {i.name}</span>
+                <span className="ml-auto shrink-0 text-[10px] uppercase tracking-wider text-muted-foreground">{i.exchange}</span>
               </CommandItem>
             ))}
           </CommandGroup>

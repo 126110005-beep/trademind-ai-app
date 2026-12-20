@@ -5,7 +5,10 @@ export const Card = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDi
   ({ className, ...props }, ref) => (
     <div
       ref={ref}
-      className={cn("rounded-lg border bg-card text-card-foreground shadow-card", className)}
+      className={cn(
+        "rounded-2xl border border-border/80 bg-card text-card-foreground shadow-card transition-[box-shadow,border-color,transform] duration-300",
+        className
+      )}
       {...props}
     />
   )
@@ -13,7 +16,7 @@ export const Card = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDi
 Card.displayName = "Card";
 
 export const CardHeader = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
-  <div className={cn("flex flex-col space-y-1 p-4", className)} {...props} />
+  <div className={cn("flex flex-col space-y-1 p-5", className)} {...props} />
 );
 
 export const CardTitle = ({ className, ...props }: React.HTMLAttributes<HTMLHeadingElement>) => (
@@ -25,9 +28,9 @@ export const CardDescription = ({ className, ...props }: React.HTMLAttributes<HT
 );
 
 export const CardContent = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
-  <div className={cn("p-4 pt-0", className)} {...props} />
+  <div className={cn("p-5 pt-0", className)} {...props} />
 );
 
 export const CardFooter = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
-  <div className={cn("flex items-center p-4 pt-0", className)} {...props} />
+  <div className={cn("flex items-center p-5 pt-0", className)} {...props} />
 );

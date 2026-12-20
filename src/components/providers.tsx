@@ -22,7 +22,16 @@ export function Providers({ children }: { children: React.ReactNode }) {
     <QueryClientProvider client={client}>
       <ThemeProvider>
         {children}
-        <Toaster position="top-right" richColors closeButton />
+        <Toaster
+          position="bottom-right"
+          richColors
+          closeButton
+          toastOptions={{
+            classNames: {
+              toast: "rounded-2xl border border-border/70 shadow-pop font-sans",
+            },
+          }}
+        />
       </ThemeProvider>
     </QueryClientProvider>
   );

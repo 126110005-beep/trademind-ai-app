@@ -1,8 +1,9 @@
 import * as React from "react";
+import { AlertTriangle } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export function Skeleton({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn("skeleton", className)} {...props} />;
+  return <div className={cn("skeleton shimmer", className)} {...props} />;
 }
 
 export function MetricSkeleton() {
@@ -26,11 +27,13 @@ export function EmptyState({
   action?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center justify-center gap-3 rounded-lg border border-dashed py-12 text-center">
-      {icon && <div className="text-muted-foreground">{icon}</div>}
+    <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-border/80 bg-muted/30 px-6 py-10 text-center">
+      {icon && (
+        <div className="grid h-11 w-11 place-items-center rounded-2xl bg-primary/10 text-primary">{icon}</div>
+      )}
       <div>
-        <p className="font-medium">{title}</p>
-        {description && <p className="mt-1 text-sm text-muted-foreground max-w-sm">{description}</p>}
+        <p className="font-semibold">{title}</p>
+        {description && <p className="mx-auto mt-1 max-w-sm text-sm text-muted-foreground">{description}</p>}
       </div>
       {action}
     </div>
@@ -39,8 +42,8 @@ export function EmptyState({
 
 export function StaleDataBanner({ label, asOf }: { label: string; asOf?: string }) {
   return (
-    <div className="flex items-center gap-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-1.5 text-xs text-warning">
-      <span aria-hidden>⚠</span>
+    <div className="flex items-center gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-1.5 text-xs text-warning">
+      <AlertTriangle className="h-3.5 w-3.5" aria-hidden />
       <span>
         {label}
         {asOf ? ` · as of ${asOf}` : ""}

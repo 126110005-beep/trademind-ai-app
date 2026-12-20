@@ -14,9 +14,15 @@ import { Input } from "@/components/ui/input";
 import { EmptyState, Skeleton } from "@/components/ui/states";
 import { LineChart, Line, ResponsiveContainer, YAxis, Tooltip as RTooltip } from "recharts";
 
+const INDEX_NAMES: Record<string, string> = {
+  NIFTY50: "NIFTY 50",
+  BANKNIFTY: "BANK NIFTY",
+  SENSEX: "SENSEX",
+};
+
 interface IndexCard {
   symbol: string;
-  name: string;
+  name?: string;
   lastPrice: number;
   changePct: number;
   sparkline: { ts: string; close: number }[];
@@ -84,7 +90,7 @@ export default function DashboardPage() {
           idx ? (
             <Card key={idx.symbol}>
               <CardHeader className="pb-1">
-                <CardTitle className="text-sm text-muted-foreground">{idx.name}</CardTitle>
+                <CardTitle className="text-sm text-muted-foreground">{idx.name ?? INDEX_NAMES[idx.symbol] ?? idx.symbol}</CardTitle>
               </CardHeader>
               <CardContent>
                 <div className="flex items-baseline justify-between">

@@ -28,23 +28,28 @@ const config: Config = {
       },
       borderRadius: {
         lg: "var(--radius)",
-        md: "calc(var(--radius) - 2px)",
-        sm: "calc(var(--radius) - 4px)",
+        md: "calc(var(--radius) - 3px)",
+        sm: "calc(var(--radius) - 6px)",
+        xl: "calc(var(--radius) + 0.35rem)",
+        "2xl": "calc(var(--radius) + 0.65rem)",
       },
       fontFamily: {
         sans: ["'Inter Variable'", "Inter", "system-ui", "sans-serif"],
       },
       boxShadow: {
-        card: "0 1px 2px 0 rgb(0 0 0 / 0.05), 0 1px 3px 1px rgb(0 0 0 / 0.05)",
-        pop: "0 4px 16px rgb(0 0 0 / 0.12)",
+        card: "0 1px 2px rgb(15 23 42 / 0.04), 0 8px 24px -12px rgb(15 23 42 / 0.12)",
+        pop: "0 18px 50px -12px rgb(15 23 42 / 0.22), 0 4px 12px -4px rgb(15 23 42 / 0.1)",
+        glow: "0 0 0 1px rgb(99 102 241 / 0.25), 0 20px 60px -18px rgb(99 102 241 / 0.6)",
       },
       keyframes: {
         "fade-up": { from: { opacity: "0", transform: "translateY(6px)" }, to: { opacity: "1", transform: "none" } },
         shimmer: { "0%": { backgroundPosition: "-400px 0" }, "100%": { backgroundPosition: "400px 0" } },
         "pulse-soft": { "0%,100%": { opacity: "1" }, "50%": { opacity: "0.6" } },
+        "accordion-down": { from: { height: "0" }, to: { height: "var(--radix-accordion-content-height)" } },
+        "accordion-up": { from: { height: "var(--radix-accordion-content-height)" }, to: { height: "0" } },
       },
       animation: {
-        "fade-up": "fade-up 0.3s ease-out both",
+        "fade-up": "fade-up 0.35s cubic-bezier(0.22, 1, 0.36, 1) both",
         shimmer: "shimmer 1.6s linear infinite",
         "pulse-soft": "pulse-soft 2s ease-in-out infinite",
       },
