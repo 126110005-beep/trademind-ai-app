@@ -5,7 +5,7 @@
   "description": "TradeMind AI - stock market research, backtesting and paper-trading platform for Indian equities (NSE/BSE). Demo/paper mode by default.",
   "scripts": {
     "dev": "next dev -p 3000",
-    "build": "prisma generate && next build",
+    "build": "node scripts/prepare-db.mjs && prisma generate && next build",
     "start": "next start -p 3000",
     "lint": "next lint",
     "type-check": "tsc --noEmit",
