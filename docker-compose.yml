@@ -1,0 +1,37 @@
+version: "3.9"
+
+services:
+  app:
+    build: .
+    ports:
+      - "3000:3000"
+    environment:
+      DATABASE_URL: file:/app/db/custom.db
+      SESSION_SECRET: "${SESSION_SECRET:?Set SESSION_SECRET in your shell or .env}"
+      TOKEN_ENCRYPTION_KEY: "${TOKEN_ENCRYPTION_KEY:?Set TOKEN_ENCRYPTION_KEY in your shell or .env}"
+      APP_URL: http://localhost:3000
+      DEMO_MODE: "true"
+      LIVE_TRADING_ENABLED: "false"
+      DATA_SOURCE: demo
+    volumes:
+      - app-db:/app/db
+    command: sh -c "npx prisma db push && npx tsx prisma/seed.ts && npm run start"
+
+  # Optional: local Postgres for Supabase-parity testing.
+  # Usage: docker compose --profile postgres up
+  # Then point DATABASE_URL at postgres://trademind:trademind@postgres:5432/trademind
+  postgres:
+    image: postgres:16-alpine
+    profiles: ["postgres"]
+    environment:
+      POSTGRES_USER: trademind
+      POSTGRES_PASSWORD: trademind
+      POSTGRES_DB: trademind
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+volumes:
+  app-db:
+  pgdata:

@@ -1,0 +1,155 @@
+# Deploying TradeMind AI
+
+Two paths: **A) fully free demo deployment** (no credentials, Vercel Hobby + Supabase free tier
+for the database) and **B) the demo→real upgrade path** (Upstox data + live-trading gates).
+
+> Note: Vercel Hobby is **non-commercial** per its licence — listed here as an external gate.
+
+---
+
+## Path A — Free deployment with zero credentials (demo mode)
+
+### 1. Supabase (free tier) — database only
+
+1. Create a project at supabase.com (free tier).
+2. Settings → Database → Connection string → **URI** (use the pooled `:6543` connection for
+   serverless). It looks like:
+   `postgresql://postgres.<ref>:<password>@aws-0-<region>.pooler.supabase.com:6543/postgres`
+3. In `prisma/schema.prisma` switch the datasource provider:
+   ```prisma
+   datasource db {
+     provider = "postgresql"          // was: "sqlite"
+     url      = env("DATABASE_URL")
+   }
+   ```
+4. Run the migration against Supabase from your machine:
+   ```bash
+   DATABASE_URL="postgresql://…:6543/postgres" npx prisma db push
+   DATABASE_URL="postgresql://…:6543/postgres" npx tsx prisma/seed.ts
+   ```
+   (Seeding is optional on the server; the app also runs against an empty universe with an
+   explicit "no instruments seeded" empty state. Seed for full functionality.)
+
+### 2. Row Level Security (recommended for hosted Supabase)
+
+The app enforces ownership server-side on every query. For defence in depth, also enable RLS in
+the Supabase SQL editor. Example policy set (repeat per user table):
+
+```sql
+alter table "Watchlist" enable row level security;
+create policy "own rows" on "Watchlist"
+  for all using ("userId" = current_setting('app.user_id', true)::text);
+```
+
+Because Next.js connects with a single pooled DB user, the application sets no per-request
+`app.user_id`; treat RLS as a second layer once you switch to Supabase Auth's JWT claims
+(see Path B step 5). This is an **external gate**: deploy without RLS only if you accept
+application-level enforcement alone, or wire Supabase Auth per the checklist.
+
+### 3. Vercel (Hobby)
+
+1. Push the repo to GitHub → "Import project" in Vercel.
+2. Environment variables (Project → Settings → Environment Variables):
+
+   | Key | Value |
+   | --- | --- |
+   | `DATABASE_URL` | the Supabase pooled URI from step A.1 |
+   | `SESSION_SECRET` | `openssl rand -base64 48` output |
+   | `TOKEN_ENCRYPTION_KEY` | `openssl rand -hex 32` output |
+   | `APP_URL` | `https://<your-app>.vercel.app` |
+   | `LIVE_TRADING_ENABLED` | `false` (leave unset = false) |
+   | `DEMO_MODE` | `true` |
+   | `DATA_SOURCE` | `demo` |
+   | `CRON_SECRET` | `openssl rand -hex 24` (protects /api/cron/*) |
+
+3. Build settings: defaults (build = `prisma generate && next build`). No changes needed.
+4. Deploy. Visit `https://<app>.vercel.app/api/health` → `{"status":"healthy"}`.
+5. Cron: `vercel.json` already schedules `GET /api/cron/tick` every 5 minutes; Vercel Hobby
+   supports this (cron jobs run with `Authorization: Bearer $CRON_SECRET`).
+
+### 4. Verify the deployment
+
+```bash
+curl https://<app>/api/health
+# signup via the UI, verify via the demo-mode link, run a backtest, place a paper order
+```
+
+---
+
+## Path B — Upgrading to real integrations
+
+Each step is independent; do them in order.
+
+### 1. Real email (SMTP)
+
+1. Get any SMTP account (Resend, SES, Postmark free tiers all work).
+2. `.env`:
+   ```
+   SMTP_URL=smtp://USER:PASS@smtp.example.com:587
+   MAIL_FROM="TradeMind AI <no-reply@yourdomain>"
+   ```
+3. Restart. Verification/reset emails now send; the demo-inbox path disables automatically
+   (`DEMO_MODE=false` or simply having SMTP_URL present keeps links out of HTTP responses).
+
+### 2. Upstox market data (official free API)
+
+1. Sign up at Upstox → Developer console → create an app (API key + secret).
+2. Redirect URI: `https://<app>/api/broker/upstox/callback` (add `http://localhost:3000/api/broker/upstox/callback` for dev).
+3. `.env`:
+   ```
+   UPSTOX_CLIENT_ID=...
+   UPSTOX_CLIENT_SECRET=...
+   UPSTOX_REDIRECT_URI=...
+   DATA_SOURCE=upstox
+   ```
+4. Import the Upstox instrument master (CSV from Upstox docs) so symbols map to
+   `NSE_EQ|ISIN` instrument tokens — populate the mapping consumed by
+   `setUpstoxInstrumentTokenResolver` (documented in `src/lib/market/upstox.ts`).
+5. Broker page → "Connect Upstox" → official OAuth login → token stored AES-256-GCM encrypted.
+6. Tokens expire daily (~3:30 AM IST): reconnect from the broker page when prompted.
+
+### 3. Live trading (requires every gate + external approvals)
+
+Checklist (all must be true; enforced where technically possible, audited always):
+
+1. `LIVE_TRADING_ENABLED=true` in the server env (platform master switch).
+2. `DEMO_MODE=false`.
+3. Re-verify the v2 endpoints marked in `src/lib/market/upstox.ts` against current Upstox docs.
+4. Broker app approval + API subscription active on your Upstox account.
+5. **SEBI / regulatory review for algo trading** — external gate; consult the current SEBI
+   framework for retail algo rules and your broker's requirements. The app claims nothing here.
+6. Per-user: risk acknowledgement (already required), kill switch off, limits configured.
+7. Per-order: explicit confirmation in the ticket; live orders are LIMIT-only by schema.
+
+### 4. Supabase Auth (optional managed auth)
+
+The demo auth stack is intentional (zero-credential). To move to Supabase Auth:
+1. Enable Email provider in Supabase → configure SMTP or use their built-in.
+2. Replace `src/lib/auth/session.ts` with `@supabase/ssr` session handling (the rest of the
+   app consumes the same `SessionUser` shape — swap in one file).
+3. Wire RLS with `auth.uid()` claims (see A.2), and drop the own-tables session model if
+   desired.
+
+### 5. Upstash Redis (optional, multi-instance rate limiting)
+
+```
+UPSTASH_REDIS_REST_URL=...
+UPSTASH_REDIS_REST_TOKEN=...
+```
+Then swap the in-memory store in `src/lib/rate-limit.ts` for `@upstash/ratelimit` (single file).
+
+---
+
+## Docker (local parity)
+
+```bash
+docker compose up --build     # builds the app, SQLite profile, port 3000
+# optional Postgres profile for Supabase-parity testing:
+docker compose --profile postgres up
+```
+
+## GitHub Actions cron (alternative to Vercel Cron)
+
+`.github/workflows/cron.yml` runs the tick against your deployed `/api/cron/tick` every 5
+minutes with `CRON_SECRET` from repo secrets. Enable only if you disable Vercel Cron to avoid
+double-ticking.

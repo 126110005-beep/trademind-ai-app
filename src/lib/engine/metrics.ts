@@ -1,0 +1,138 @@
+import type {
+  BacktestMetrics,
+  EquityPoint,
+  MonthlyReturn,
+  Trade,
+} from "./types";
+
+const TRADING_DAYS = 252;
+
+export function computeMetrics(
+  equityCurve: EquityPoint[],
+  trades: Trade[],
+  initialCapital: number,
+  riskFreePct: number,
+  benchmarkCurve: EquityPoint[]
+): BacktestMetrics {
+  const n = equityCurve.length;
+  const finalEquity = n > 0 ? equityCurve[n - 1].equity : initialCapital;
+  const totalReturnPct = ((finalEquity - initialCapital) / initialCapital) * 100;
+
+  const years = n > 1 ? n / TRADING_DAYS : 1;
+  const cagrPct =
+    finalEquity > 0 && years > 0
+      ? (Math.pow(finalEquity / initialCapital, 1 / Math.max(years, 1e-9)) - 1) * 100
+      : -100;
+
+  let maxDd = 0;
+  for (const p of equityCurve) maxDd = Math.max(maxDd, p.drawdownPct);
+
+  // daily returns
+  const returns: number[] = [];
+  for (let i = 1; i < n; i++) {
+    if (equityCurve[i - 1].equity > 0) {
+      returns.push(equityCurve[i].equity / equityCurve[i - 1].equity - 1);
+    }
+  }
+  const mean = returns.length ? returns.reduce((a, b) => a + b, 0) / returns.length : 0;
+  const variance = returns.length > 1
+    ? returns.reduce((a, b) => a + (b - mean) ** 2, 0) / (returns.length - 1)
+    : 0;
+  const std = Math.sqrt(variance);
+  const volAnn = std * Math.sqrt(TRADING_DAYS);
+
+  const rfDaily = riskFreePct / 100 / TRADING_DAYS;
+  const excess = returns.map((r) => r - rfDaily);
+  const meanEx = excess.length ? excess.reduce((a, b) => a + b, 0) / excess.length : 0;
+  const sharpe = std > 0 ? (meanEx / std) * Math.sqrt(TRADING_DAYS) : 0;
+
+  const downside = returns.filter((r) => r < rfDaily);
+  const downsideVar = downside.length > 1
+    ? downside.reduce((a, b) => a + (b - rfDaily) ** 2, 0) / downside.length
+    : 0;
+  const downsideDev = Math.sqrt(downsideVar);
+  const sortino = downsideDev > 0 ? (meanEx / downsideDev) * Math.sqrt(TRADING_DAYS) : 0;
+
+  const wins = trades.filter((t) => t.netPnl > 0);
+  const losses = trades.filter((t) => t.netPnl <= 0);
+  const winRatePct = trades.length ? (wins.length / trades.length) * 100 : 0;
+  const grossProfit = wins.reduce((a, t) => a + t.netPnl, 0);
+  const grossLoss = Math.abs(losses.reduce((a, t) => a + t.netPnl, 0));
+  const profitFactor = grossLoss > 0 ? grossProfit / grossLoss : grossProfit > 0 ? Infinity : 0;
+
+  const tradedValue = trades.reduce(
+    (a, t) => a + t.entryPrice * t.qty + t.exitPrice * t.qty,
+    0
+  );
+  const turnoverX = initialCapital > 0 ? tradedValue / initialCapital : 0;
+
+  const exposureDays = equityCurve.filter((p) => p.exposure > 0.01).length;
+  const exposurePct = n > 0 ? (exposureDays / n) * 100 : 0;
+
+  const avgHoldingDays = trades.length
+    ? trades.reduce((a, t) => a + t.holdingDays, 0) / trades.length
+    : 0;
+
+  const monthly = computeMonthlyReturns(equityCurve);
+  const monthVals = monthly.map((m) => m.returnPct);
+  const bestMonthPct = monthVals.length ? Math.max(...monthVals) : 0;
+  const worstMonthPct = monthVals.length ? Math.min(...monthVals) : 0;
+
+  let benchCagr = 0;
+  let benchMaxDd = 0;
+  if (benchmarkCurve.length > 1) {
+    const first = benchmarkCurve[0].benchmark;
+    const bf = benchmarkCurve[benchmarkCurve.length - 1].benchmark;
+    // indexed series starts at `first` (≈ initial capital); use the RATIO
+    const ratio = first > 0 ? bf / first : 1;
+    benchCagr = (Math.pow(ratio, 1 / Math.max(benchmarkCurve.length / TRADING_DAYS, 1e-9)) - 1) * 100;
+    benchMaxDd = Math.max(...benchmarkCurve.map((p) => p.drawdownPct)) * 100;
+  }
+
+  const totalCharges = trades.reduce((a, t) => a + t.charges, 0);
+
+  return {
+    totalReturnPct,
+    cagrPct,
+    maxDrawdownPct: maxDd * 100,
+    volatilityAnnPct: volAnn * 100,
+    sharpe,
+    sortino,
+    winRatePct,
+    profitFactor: Number.isFinite(profitFactor) ? profitFactor : 999,
+    totalTrades: trades.length,
+    turnoverX,
+    exposurePct,
+    avgHoldingDays,
+    bestMonthPct,
+    worstMonthPct,
+    benchmarkCagrPct: benchCagr,
+    benchmarkMaxDdPct: benchMaxDd,
+    alphaPct: cagrPct - benchCagr,
+    totalCharges,
+    finalEquity,
+  };
+}
+
+export function computeMonthlyReturns(curve: EquityPoint[]): MonthlyReturn[] {
+  const out: MonthlyReturn[] = [];
+  let lastMonthEquity: number | null = null;
+  let currentKey = "";
+  for (const p of curve) {
+    const d = new Date(p.ts);
+    const key = `${d.getUTCFullYear()}-${d.getUTCMonth()}`;
+    if (key !== currentKey) {
+      if (lastMonthEquity !== null && currentKey && lastMonthEquity > 0) {
+        const [y, m] = currentKey.split("-").map(Number);
+        out.push({
+          year: y,
+          month: m + 1,
+          returnPct: (p.equity / lastMonthEquity - 1) * 100,
+        });
+      }
+      currentKey = key;
+      lastMonthEquity = p.equity;
+    }
+  }
+  return out;
+}

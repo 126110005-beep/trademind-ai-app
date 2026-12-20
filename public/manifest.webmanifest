@@ -1,0 +1,12 @@
+{
+  "name": "TradeMind AI",
+  "short_name": "TradeMind",
+  "description": "Research, backtest and paper-trade Indian equities (NSE/BSE). Demo-first.",
+  "start_url": "/dashboard",
+  "display": "standalone",
+  "background_color": "#080b14",
+  "theme_color": "#4f46e5",
+  "icons": [
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}

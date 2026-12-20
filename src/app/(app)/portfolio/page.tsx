@@ -1,0 +1,187 @@
+"use client";
+
+import { useQuery } from "@tanstack/react-query";
+import { api } from "@/lib/client/api";
+import { fmtINR, fmtPct, fmtDateTime, pnlTone } from "@/lib/utils";
+import { Badge, PnlBadge } from "@/components/ui/badge";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/states";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { ArrowDown, ArrowUp } from "lucide-react";
+
+interface PortfolioResp {
+  cash: number;
+  investedValue: number;
+  totalValue: number;
+  startingCash: number;
+  unrealizedPnl: number;
+  realizedPnl: number;
+  positions: { id: string; symbol: string; product: string; quantity: number; avgPrice: number; lastPrice: number; invested: number; currentValue: number; unrealizedPnl: number; unrealizedPct: number; realizedPnl: number }[];
+  sectorExposure: Record<string, number>;
+  openOrders: { id: string; symbol: string; side: string; quantity: number; orderType: string; limitPrice: number | null; status: string; mode: string; createdAt: string }[];
+  recentFills: { id: string; symbol: string; side: string; mode: string; qty: number; price: number; at: string }[];
+  lastReconciledAt: string | null;
+  demoMode: boolean;
+}
+
+export default function PortfolioPage() {
+  const { data, isLoading } = useQuery({
+    queryKey: ["portfolio"],
+    queryFn: () => api<PortfolioResp>("/api/portfolio"),
+    refetchInterval: 20_000,
+  });
+
+  const sectorTotal = data ? Object.values(data.sectorExposure).reduce((a, b) => a + b, 0) : 0;
+
+  if (isLoading) return <Skeleton className="h-[600px] w-full" />;
+
+  return (
+    <div className="space-y-5">
+      <div className="flex items-center gap-3">
+        <h1 className="text-2xl font-bold">Portfolio</h1>
+        <Badge variant="demo">Paper account · demo cash</Badge>
+        {data?.lastReconciledAt && (
+          <span className="ml-auto text-xs text-muted-foreground">
+            Last reconciled: {fmtDateTime(data.lastReconciledAt)}
+          </span>
+        )}
+      </div>
+
+      {/* Summary */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <Card><CardContent className="py-4"><p className="metric-label">Total value</p><p className="text-xl font-bold tabular">{fmtINR(data?.totalValue ?? 0)}</p></CardContent></Card>
+        <Card><CardContent className="py-4"><p className="metric-label">Cash available</p><p className="text-xl font-bold tabular">{fmtINR(data?.cash ?? 0)}</p></CardContent></Card>
+        <Card><CardContent className="py-4"><p className="metric-label">Invested value</p><p className="text-xl font-bold tabular">{fmtINR(data?.investedValue ?? 0)}</p></CardContent></Card>
+        <Card><CardContent className="py-4">
+          <p className="metric-label">Unrealised / realised P&L</p>
+          <div className="mt-1 flex gap-2">
+            <PnlBadge value={data?.unrealizedPnl ?? 0} format={(v) => fmtINR(v, true)} className="text-base" />
+            <PnlBadge value={data?.realizedPnl ?? 0} format={(v) => fmtINR(v, true)} className="text-base" />
+          </div>
+        </CardContent></Card>
+      </div>
+
+      {/* Positions */}
+      <Card>
+        <CardHeader><CardTitle className="text-base">Holdings & positions</CardTitle></CardHeader>
+        <CardContent className="p-0">
+          {(data?.positions.length ?? 0) === 0 ? (
+            <p className="px-4 pb-4 text-sm text-muted-foreground">No open positions. Place a paper order from any instrument page.</p>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Symbol</TableHead>
+                  <TableHead>Product</TableHead>
+                  <TableHead className="text-right">Qty</TableHead>
+                  <TableHead className="text-right">Avg cost</TableHead>
+                  <TableHead className="text-right">Last</TableHead>
+                  <TableHead className="text-right">Value</TableHead>
+                  <TableHead className="text-right">Unrealised</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {data!.positions.map((p) => (
+                  <TableRow key={p.id}>
+                    <TableCell className="font-medium">{p.symbol}</TableCell>
+                    <TableCell className="text-muted-foreground">{p.product}</TableCell>
+                    <TableCell className="text-right tabular">{p.quantity}</TableCell>
+                    <TableCell className="text-right tabular">{p.avgPrice.toFixed(2)}</TableCell>
+                    <TableCell className="text-right tabular">{p.lastPrice.toFixed(2)}</TableCell>
+                    <TableCell className="text-right tabular">{fmtINR(p.currentValue)}</TableCell>
+                    <TableCell className="text-right">
+                      <PnlBadge value={p.unrealizedPnl} format={(v) => `${fmtINR(v, true)} (${p.unrealizedPct.toFixed(1)}%)`} />
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        {/* Sector exposure */}
+        <Card>
+          <CardHeader><CardTitle className="text-base">Sector exposure</CardTitle></CardHeader>
+          <CardContent className="space-y-2">
+            {Object.keys(data?.sectorExposure ?? {}).length === 0 ? (
+              <p className="text-sm text-muted-foreground">No exposure yet.</p>
+            ) : (
+              Object.entries(data!.sectorExposure).sort((a, b) => b[1] - a[1]).map(([sector, v]) => (
+                <div key={sector}>
+                  <div className="flex justify-between text-sm">
+                    <span>{sector}</span>
+                    <span className="tabular text-muted-foreground">{fmtINR(v)} · {((v / Math.max(sectorTotal, 1)) * 100).toFixed(0)}%</span>
+                  </div>
+                  <div className="mt-1 h-1.5 w-full rounded bg-secondary">
+                    <div className="h-1.5 rounded bg-primary" style={{ width: `${(v / Math.max(sectorTotal, 1)) * 100}%` }} />
+                  </div>
+                </div>
+              ))
+            )}
+          </CardContent>
+        </Card>
+
+        {/* Open orders */}
+        <Card>
+          <CardHeader><CardTitle className="text-base">Open orders</CardTitle></CardHeader>
+          <CardContent>
+            {(data?.openOrders.length ?? 0) === 0 ? (
+              <p className="text-sm text-muted-foreground">No open orders.</p>
+            ) : (
+              <ul className="space-y-2 text-sm">
+                {data!.openOrders.map((o) => (
+                  <li key={o.id} className="flex items-center justify-between">
+                    <span>
+                      <b>{o.side}</b> {o.quantity} {o.symbol} · {o.orderType}{o.limitPrice ? ` @ ${o.limitPrice}` : ""}
+                    </span>
+                    <Badge variant="secondary">{o.status}</Badge>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Recent fills */}
+      <Card>
+        <CardHeader><CardTitle className="text-base">Recent fills (simulated executions)</CardTitle></CardHeader>
+        <CardContent className="p-0">
+          {(data?.recentFills.length ?? 0) === 0 ? (
+            <p className="px-4 pb-4 text-sm text-muted-foreground">No fills yet.</p>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Symbol</TableHead>
+                  <TableHead>Side</TableHead>
+                  <TableHead className="text-right">Qty</TableHead>
+                  <TableHead className="text-right">Price</TableHead>
+                  <TableHead>When</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {data!.recentFills.map((f) => (
+                  <TableRow key={f.id}>
+                    <TableCell className="font-medium">{f.symbol}</TableCell>
+                    <TableCell>
+                      <span className={`inline-flex items-center gap-1 font-medium ${f.side === "BUY" ? "text-success" : "text-danger"}`}>
+                        {f.side === "BUY" ? <ArrowUp className="h-3 w-3" aria-hidden /> : <ArrowDown className="h-3 w-3" aria-hidden />}
+                        {f.side}
+                      </span>
+                    </TableCell>
+                    <TableCell className="text-right tabular">{f.qty}</TableCell>
+                    <TableCell className="text-right tabular">{f.price.toFixed(2)}</TableCell>
+                    <TableCell className="text-xs text-muted-foreground">{fmtDateTime(f.at)}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}

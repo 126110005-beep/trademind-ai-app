@@ -1,0 +1,22 @@
+name: Cron tick
+
+# Optional alternative to Vercel Cron: pings /api/cron/tick on a schedule.
+# Set CRON_SECRET and APP_URL as repository secrets. Enable only one of
+# (Vercel Cron | GitHub Actions cron) to avoid double-ticking.
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch: {}
+
+permissions: {}
+
+jobs:
+  tick:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping cron tick
+        run: |
+          curl -sS -o /dev/null -w "%{http_code}\n" \
+            -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
+            "${{ secrets.APP_URL }}/api/cron/tick"

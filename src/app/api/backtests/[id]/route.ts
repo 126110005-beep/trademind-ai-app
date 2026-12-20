@@ -1,0 +1,35 @@
+import { NextRequest } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { ApiError, assertCsrf, handler, jsonOk, requireUser } from "@/lib/http";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+const GET = handler(async (req: NextRequest, ctx: { params: Promise<Record<string, string>> }) => {
+  const user = await requireUser();
+  const { id } = await ctx.params;
+  const run = await prisma.backtestRun.findUnique({ where: { id } });
+  if (!run || run.userId !== user.id) throw new ApiError(404, "NOT_FOUND", "Backtest not found");
+  return jsonOk({
+    run: {
+      id: run.id,
+      label: run.label,
+      strategyId: run.strategyId,
+      createdAt: run.createdAt,
+      result: JSON.parse(run.resultsJson),
+      warnings: JSON.parse(run.warningsJson),
+    },
+  });
+});
+
+const DELETE = handler(async (req: NextRequest, ctx: { params: Promise<Record<string, string>> }) => {
+  await assertCsrf(req);
+  const user = await requireUser();
+  const { id } = await ctx.params;
+  const run = await prisma.backtestRun.findUnique({ where: { id } });
+  if (!run || run.userId !== user.id) throw new ApiError(404, "NOT_FOUND", "Backtest not found");
+  await prisma.backtestRun.delete({ where: { id } });
+  return jsonOk({ ok: true });
+});
+
+export { GET, DELETE };
