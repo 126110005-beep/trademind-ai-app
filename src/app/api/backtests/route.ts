@@ -18,8 +18,11 @@ const POST = handler(async (req: NextRequest) => {
   const user = await requireUser();
   const body = await parseBody(req, backtestSchema);
 
-  const strategy = getStrategy(body.strategyId);
-  if (!strategy) throw new Error(`Unknown strategy ${body.strategyId}`);
+  if (body.strategyId !== "custom" && !getStrategy(body.strategyId)) {
+    throw new Error(`Unknown strategy ${body.strategyId}`);
+  }
+  const isCustom = body.strategyId === "custom";
+  const strategyName = isCustom ? "Custom Strategy" : getStrategy(body.strategyId)!.name;
 
   const [symbolData, benchData] = await Promise.all([
     getCandles(body.symbol, { limit: 1500 }),
@@ -38,16 +41,18 @@ const POST = handler(async (req: NextRequest) => {
     sensitivity: { ...DEFAULT_FEE_CONFIG.sensitivity, ...(body.config.sensitivity ?? {}) },
   };
 
+  const runConfig = isCustom ? { ...config, sensitivity: { ...config.sensitivity, enabled: false } } : config;
   let result;
   try {
     result = runBacktest({
       strategyId: body.strategyId,
       symbol: body.symbol,
-      label: body.label ?? `${strategy.name} · ${body.symbol}`,
+      label: body.label ?? `${strategyName} · ${body.symbol}`,
       candles: symbolData.candles,
       benchmarkCandles: benchData.candles.length > 100 ? benchData.candles : undefined,
-      params: body.params as Record<string, number>,
-      config,
+      params: isCustom ? {} : (body.params as Record<string, number>),
+      config: runConfig,
+      customRules: isCustom ? body.customRules : undefined,
       dataInfo: { source: symbolData.source, missingBars: symbolData.missingBars },
     });
   } catch (e) {
@@ -59,7 +64,7 @@ const POST = handler(async (req: NextRequest) => {
       userId: user.id,
       label: result.label,
       strategyId: body.strategyId,
-      paramsJson: JSON.stringify({ params: result.params, config }),
+      paramsJson: JSON.stringify({ params: result.params, config, ...(body.customRules ? { customRules: body.customRules } : {}) }),
       status: "COMPLETED",
       resultsJson: JSON.stringify(result),
       warningsJson: JSON.stringify(result.warnings),

@@ -53,6 +53,9 @@ enum AlertKind {
   PRICE_BELOW
   RSI_ABOVE
   RSI_BELOW
+  SMA200_CROSS_ABOVE
+  SMA200_CROSS_BELOW
+  HIGH_52W_BREAKOUT
 }
 
 enum AlertStatus {
@@ -78,6 +81,9 @@ model User {
   riskAcknowledgedAt  DateTime?
   riskVersion         String?
   killSwitch          Boolean   @default(false) // global user-level kill switch
+  telegramChatId      String    @default("") // optional Telegram alert chat
+  emailAlertsEnabled  Boolean   @default(true) // email alerts when SMTP is configured
+  webhookToken        String?   @unique // per-user secret for the TradingView webhook
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
   deletedAt           DateTime?
@@ -176,20 +182,29 @@ model BacktestRun {
   status      String   @default("COMPLETED") // COMPLETED | FAILED
   resultsJson String // metrics + series + trades
   warningsJson String @default("[]")
+  isPublic    Boolean  @default(false) // shared on the public /strategies page
+  publicSlug  String?  @unique
+  description String   @default("")
   createdAt   DateTime @default(now())
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   @@index([userId, createdAt])
 }
 
 model SavedStrategy {
-  id         String   @id @default(cuid())
-  userId     String
-  name       String
-  strategyId String
-  paramsJson String
-  createdAt  DateTime @default(now())
-  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id           String    @id @default(cuid())
+  userId       String
+  name         String
+  strategyId   String
+  symbol       String    @default("")
+  paramsJson   String // built-in params or custom risk params
+  rulesJson    String    @default("") // JSON CustomRules for strategyId="custom"
+  autoPaper    Boolean   @default(false) // cron evaluates latest daily bar and places paper orders
+  lastAutoBar  String    @default("") // last candle date processed by auto-paper
+  lastAutoAt   DateTime?
+  createdAt    DateTime  @default(now())
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   @@index([userId])
+  @@index([autoPaper])
 }
 
 // Durable order state machine. Transitions are enforced in code

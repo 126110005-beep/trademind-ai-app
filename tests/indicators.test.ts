@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { sma, ema, rsi, bollinger, donchian, macd, momentum } from "@/lib/engine/indicators";
+import { sma, ema, rsi, bollinger, donchian, macd, momentum, atr, rollingVwap } from "@/lib/engine/indicators";
 
 describe("indicators", () => {
   it("sma matches manual average once window fills", () => {
@@ -59,6 +59,30 @@ describe("indicators", () => {
     expect(Number.isNaN(m.macd[10])).toBe(true);
     expect(Number.isNaN(m.macd[30])).toBe(false);
     expect(Number.isNaN(m.hist[45])).toBe(false);
+  });
+
+  it("atr is NaN-padded then reports positive ranges", () => {
+    const candles = Array.from({ length: 20 }, (_, i) => ({
+      ts: `2024-01-${String(i + 1).padStart(2, "0")}`,
+      open: 100, high: 105 + i, low: 95 - i, close: 100, volume: 1000,
+    }));
+    const out = atr(candles, 14);
+    expect(Number.isNaN(out[13])).toBe(true);
+    expect(out[14]).toBeGreaterThan(0);
+    expect(Number.isNaN(out[19])).toBe(false);
+  });
+
+  it("rolling vwap stays inside the price range and needs a full window", () => {
+    const candles = Array.from({ length: 10 }, (_, i) => ({
+      ts: `2024-01-${String(i + 1).padStart(2, "0")}`,
+      open: 100 + i, high: 102 + i, low: 98 + i, close: 100 + i, volume: 100 + i * 10,
+    }));
+    const out = rollingVwap(candles, 5);
+    expect(Number.isNaN(out[3])).toBe(true);
+    for (let i = 4; i < 10; i++) {
+      expect(out[i]).toBeGreaterThanOrEqual(candles[i - 4].low);
+      expect(out[i]).toBeLessThanOrEqual(candles[i].high);
+    }
   });
 
   it("momentum is a simple trailing return", () => {

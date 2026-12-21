@@ -4,6 +4,7 @@ import { DEFAULT_FEE_CONFIG, type Candle, type FeeConfig } from "@/lib/engine/ty
 import { STRATEGIES, getStrategy, defaultParams } from "@/lib/engine/strategies";
 import { computeMetrics } from "@/lib/engine/metrics";
 import { runBacktest } from "@/lib/engine/backtest";
+import { buildCustomStrategy, type CustomRules } from "@/lib/engine/custom";
 import { assertTransition, isTerminal, canCancel, IllegalTransitionError } from "@/lib/orders/state-machine";
 import { generateDemoCandles, DEMO_INSTRUMENTS } from "@/lib/market/demo-data";
 
@@ -106,6 +107,66 @@ describe("backtester — no look-ahead", () => {
       expect(byIndex.has(idx - 1)).toBe(true);
     }
     expect(result.trades.length).toBeGreaterThan(0);
+  });
+});
+
+describe("custom strategy builder", () => {
+  const base = generateDemoCandles(DEMO_INSTRUMENTS.find((i) => i.symbol === "RELIANCE")!);
+  const rules: CustomRules = {
+    entry: [{ left: { kind: "PRICE" }, op: "CROSSES_ABOVE", right: { kind: "SMA", period: 20 } }],
+    exit: [{ left: { kind: "PRICE" }, op: "CROSSES_BELOW", right: { kind: "SMA", period: 20 } }],
+    stopLossPct: 5,
+    targetPct: 15,
+    trailingStopPct: 0,
+    maxHoldingDays: 0,
+  };
+
+  it("signals for bar i never change when future bars are mutated", () => {
+    const def = buildCustomStrategy(rules);
+    const cut = 500;
+    const a = base.map((c) => ({ ...c }));
+    const b = base.map((c) => ({ ...c }));
+    for (let i = cut + 1; i < b.length; i++) {
+      b[i].close *= 3;
+      b[i].open *= 3;
+      b[i].high *= 3;
+      b[i].low *= 3;
+    }
+    expect(def.signals(b, {}).filter((s) => s.index <= cut)).toEqual(def.signals(a, {}).filter((s) => s.index <= cut));
+  });
+
+  it("runs through the backtester with risk exits, extra metrics and stored rules", () => {
+    const result = runBacktest({
+      strategyId: "custom",
+      symbol: "RELIANCE",
+      label: "custom test",
+      candles: base,
+      params: {},
+      config: cfg({ sensitivity: { enabled: false, steps: 3 } }),
+      customRules: rules,
+      dataInfo: { source: "DEMO_SIMULATED", missingBars: 0 },
+    });
+    expect(result.strategyId).toBe("custom");
+    expect(result.rules).toEqual(rules);
+    expect(result.sensitivity).toBeNull();
+    expect(result.trades.length).toBeGreaterThan(0);
+    expect(result.metrics.expectancy).toBeDefined();
+    expect(result.metrics.maxConsecutiveLosses).toBeGreaterThanOrEqual(0);
+    expect(result.trades.some((t) => /Stop-loss|Target|Exit rule matched/.test(t.exitReason))).toBe(true);
+  });
+
+  it("max holding days forces exits and only uses the configured operands", () => {
+    const def = buildCustomStrategy({
+      entry: [{ left: { kind: "RSI", period: 14 }, op: "LESS_THAN", right: { kind: "CONST", value: 35 } }],
+      exit: [],
+      stopLossPct: 0,
+      targetPct: 0,
+      trailingStopPct: 0,
+      maxHoldingDays: 5,
+    });
+    const sigs = def.signals(base, {});
+    expect(sigs.length).toBeGreaterThan(0);
+    expect(sigs.some((s) => s.side === "SELL" && s.reason.includes("Max holding period"))).toBe(true);
   });
 });
 

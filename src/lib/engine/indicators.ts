@@ -132,6 +132,55 @@ export function momentum(values: number[], lookback: number): number[] {
   return out;
 }
 
+/**
+ * Average True Range (Wilder's smoothing). True range accounts for overnight
+ * gaps. NaN-padded until `period` bars are available.
+ */
+export function atr(candles: Candle[], period = 14): number[] {
+  const out = new Array<number>(candles.length).fill(NaN);
+  if (period <= 0 || candles.length <= period) return out;
+  const tr: number[] = [0];
+  for (let i = 1; i < candles.length; i++) {
+    const prevClose = candles[i - 1].close;
+    tr.push(
+      Math.max(
+        candles[i].high - candles[i].low,
+        Math.abs(candles[i].high - prevClose),
+        Math.abs(candles[i].low - prevClose)
+      )
+    );
+  }
+  let sum = 0;
+  for (let i = 1; i <= period; i++) sum += tr[i];
+  let value = sum / period;
+  out[period] = value;
+  for (let i = period + 1; i < candles.length; i++) {
+    value = (value * (period - 1) + tr[i]) / period;
+    out[i] = value;
+  }
+  return out;
+}
+
+/**
+ * Rolling volume-weighted average price over the last `period` bars
+ * (typical price × volume). NaN-padded until the window is full.
+ */
+export function rollingVwap(candles: Candle[], period = 20): number[] {
+  const out = new Array<number>(candles.length).fill(NaN);
+  if (period <= 0) return out;
+  for (let i = period - 1; i < candles.length; i++) {
+    let pv = 0;
+    let vol = 0;
+    for (let j = i - period + 1; j <= i; j++) {
+      const typical = (candles[j].high + candles[j].low + candles[j].close) / 3;
+      pv += typical * candles[j].volume;
+      vol += candles[j].volume;
+    }
+    if (vol > 0) out[i] = pv / vol;
+  }
+  return out;
+}
+
 export function clamp(v: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, v));
 }

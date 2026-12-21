@@ -1,44 +1,70 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
-import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, ArrowLeft, FileDown } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { AlertTriangle, ArrowLeft, Check, Copy, FileDown, FileText, Printer, Share2 } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/lib/client/api";
+import { downloadCsv, downloadText } from "@/lib/client/download";
 import { fmtINR, fmtNum, fmtDate, fmtDateTime } from "@/lib/utils";
 import { Badge, PnlBadge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/states";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { EquityChart, DrawdownChart, MonthlyHeatmap, SensitivityHeatmap } from "@/components/charts/results-charts";
-import type { BacktestResult, Trade } from "@/lib/engine/types";
+import { describeCondition } from "@/lib/engine/custom";
+import type { BacktestResult } from "@/lib/engine/types";
 
 /** Percent formatter for values already expressed in percent. */
 const pct = (v: number, d = 1) => `${v >= 0 ? "" : ""}${v.toFixed(d)}%`;
 
-function downloadCsv(filename: string, rows: Record<string, unknown>[]) {
-  if (rows.length === 0) return;
-  const headers = Object.keys(rows[0]);
-  const escape = (v: unknown) => {
-    const s = String(v ?? "");
-    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+interface BacktestRunResponse {
+  run: {
+    id: string;
+    label: string;
+    strategyId: string;
+    createdAt: string;
+    shared: boolean;
+    slug: string | null;
+    description: string;
+    result: BacktestResult;
   };
-  const csv = [headers.join(","), ...rows.map((r) => headers.map((h) => escape(r[h])).join(","))].join("\n");
-  const blob = new Blob([csv], { type: "text/csv" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
+}
+
+interface ShareResponse {
+  shared: boolean;
+  slug: string | null;
+  url: string | null;
+  description?: string;
 }
 
 export function BacktestResultView({ runId }: { runId: string }) {
+  const qc = useQueryClient();
   const { data, isLoading, error } = useQuery({
     queryKey: ["backtest", runId],
-    queryFn: () => api<{ run: { id: string; label: string; strategyId: string; createdAt: string; result: BacktestResult } }>(`/api/backtests/${runId}`),
+    queryFn: () => api<BacktestRunResponse>(`/api/backtests/${runId}`),
+  });
+
+  const [showShare, setShowShare] = useState(false);
+  const [shareState, setShareState] = useState<ShareResponse | null>(null);
+  const [shareDesc, setShareDesc] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const share = useMutation({
+    mutationFn: (input: { shared: boolean; description?: string }) =>
+      api<ShareResponse>(`/api/backtests/${runId}/share`, { method: "POST", body: input }),
+    onSuccess: (res) => {
+      setShareState(res);
+      setShareDesc(null);
+      qc.invalidateQueries({ queryKey: ["backtest", runId] });
+      qc.invalidateQueries({ queryKey: ["backtest-list"] });
+      toast.success(res.shared ? "Public link is on" : "Public link turned off");
+    },
+    onError: (e: Error) => toast.error(e.message),
   });
 
   if (isLoading) return <Skeleton className="h-[720px] w-full" />;
@@ -53,10 +79,27 @@ export function BacktestResultView({ runId }: { runId: string }) {
 
   const r = data.run.result;
   const m = r.metrics;
+  const shared = shareState?.shared ?? data.run.shared;
+  const slug = shareState?.slug ?? data.run.slug;
+  const description = shareState?.description ?? data.run.description ?? "";
+  const descValue = shareDesc ?? description;
 
   const exportTrades = () => {
     downloadCsv(`trademind-trades-${runId.slice(0, 8)}.csv`, r.trades as unknown as Record<string, unknown>[]);
     toast.success("Trade CSV downloaded");
+  };
+  const exportEquity = () => {
+    downloadCsv(
+      `trademind-equity-${runId.slice(0, 8)}.csv`,
+      r.equityCurve.map((p) => ({
+        date: p.ts,
+        equity: Number(p.equity.toFixed(2)),
+        benchmark: Number(p.benchmark.toFixed(2)),
+        drawdownPct: Number((p.drawdownPct * 100).toFixed(2)),
+        exposurePct: Number((p.exposure * 100).toFixed(2)),
+      }))
+    );
+    toast.success("Equity CSV downloaded");
   };
   const exportReport = () => {
     const lines = [
@@ -66,8 +109,9 @@ export function BacktestResultView({ runId }: { runId: string }) {
       `Params: ${JSON.stringify(r.params)}`,
       `Data: ${r.dataInfo.from} → ${r.dataInfo.to} (${r.dataInfo.bars} bars, source ${r.dataInfo.source})`,
       ``,
-      `CAGR: ${m.cagrPct.toFixed(2)}% | Max DD: ${m.maxDrawdownPct.toFixed(2)}% | Sharpe: ${m.sharpe.toFixed(2)} | Sortino: ${m.sortino.toFixed(2)}`,
+      `CAGR: ${m.cagrPct.toFixed(2)}% | Max DD: ${m.maxDrawdownPct.toFixed(2)}% | Sharpe: ${m.sharpe.toFixed(2)} | Sortino: ${m.sortino.toFixed(2)} | Calmar: ${(m.calmar ?? 0).toFixed(2)}`,
       `Win rate: ${m.winRatePct.toFixed(1)}% | Trades: ${m.totalTrades} | Turnover: ${m.turnoverX.toFixed(1)}x | Exposure: ${m.exposurePct.toFixed(1)}%`,
+      `Expectancy per trade: ${fmtINR(m.expectancy ?? 0, true)} | Avg win: ${fmtINR(m.avgWin ?? 0, true)} | Avg loss: ${fmtINR(m.avgLoss ?? 0, true)} | Payoff: ${(m.payoffRatio ?? 0).toFixed(2)} | Max losing streak: ${m.maxConsecutiveLosses ?? 0}`,
       `Benchmark (NIFTY 50) CAGR: ${m.benchmarkCagrPct.toFixed(2)}% | Alpha: ${m.alphaPct.toFixed(2)}pp`,
       `Total charges: ${fmtINR(m.totalCharges)}`,
       ``,
@@ -76,14 +120,19 @@ export function BacktestResultView({ runId }: { runId: string }) {
       ``,
       `DISCLAIMER: simulated/historical data; not advice; past performance does not predict future results.`,
     ];
-    const blob = new Blob([lines.join("\n")], { type: "text/plain" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `trademind-report-${runId.slice(0, 8)}.txt`;
-    a.click();
-    URL.revokeObjectURL(url);
-    toast.success("Report downloaded");
+    downloadText(`trademind-report-${runId.slice(0, 8)}.txt`, lines.join("\n"));
+    toast.success("Summary downloaded");
+  };
+  const copyShareLink = async () => {
+    if (!slug) return;
+    try {
+      await navigator.clipboard.writeText(`${window.location.origin}/strategies/${slug}`);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+      toast.success("Link copied");
+    } catch {
+      toast.error("Could not copy. Select the link and copy it.");
+    }
   };
 
   return (
@@ -94,11 +143,71 @@ export function BacktestResultView({ runId }: { runId: string }) {
         </Button>
         <h1 className="text-2xl font-bold">{data.run.label}</h1>
         <Badge variant="demo">{r.dataInfo.source}</Badge>
-        <div className="ml-auto flex gap-2">
+        {r.strategyId === "custom" && <Badge variant="secondary">Custom rules</Badge>}
+        {shared && <Badge variant="success">Public</Badge>}
+        <div className="ml-auto flex flex-wrap gap-2">
           <Button variant="outline" size="sm" onClick={exportTrades}><FileDown className="h-4 w-4" aria-hidden /> Trades CSV</Button>
-          <Button variant="outline" size="sm" onClick={exportReport}><FileDown className="h-4 w-4" aria-hidden /> Report</Button>
+          <Button variant="outline" size="sm" onClick={exportEquity}><FileDown className="h-4 w-4" aria-hidden /> Equity CSV</Button>
+          <Button variant="outline" size="sm" onClick={exportReport}><FileText className="h-4 w-4" aria-hidden /> Summary</Button>
+          <Link href={`/backtests/${runId}/report`}>
+            <Button variant="outline" size="sm"><Printer className="h-4 w-4" aria-hidden /> PDF report</Button>
+          </Link>
+          <Button variant={showShare || shared ? "secondary" : "default"} size="sm" onClick={() => setShowShare((v) => !v)}>
+            <Share2 className="h-4 w-4" aria-hidden /> Share
+          </Button>
         </div>
       </div>
+
+      {(showShare || shared) && (
+        <Card className="border-primary/25 no-print">
+          <CardHeader className="pb-2">
+            <CardTitle className="flex items-center gap-2 text-base"><Share2 className="h-4 w-4 text-primary" aria-hidden /> Share this backtest publicly</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <p className="text-xs text-muted-foreground">
+              A public link shows the results, charts and trades on the Shared strategies page. Your name and email are not shown.
+              Anyone can copy the strategy into their own lab.
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <Input
+                aria-label="Short description for the public page"
+                placeholder="Optional short description (for example: 50/200 crossover on Reliance, 5-year test)"
+                maxLength={280}
+                className="min-w-[240px] flex-1"
+                value={descValue}
+                onChange={(e) => setShareDesc(e.target.value)}
+              />
+              {!shared ? (
+                <Button size="sm" disabled={share.isPending} onClick={() => share.mutate({ shared: true, description: descValue })}>
+                  Publish public link
+                </Button>
+              ) : (
+                <>
+                  <Button variant="outline" size="sm" disabled={share.isPending} onClick={() => share.mutate({ shared: true, description: descValue })}>
+                    Save description
+                  </Button>
+                  <Button variant="outline" size="sm" className="text-danger" disabled={share.isPending} onClick={() => share.mutate({ shared: false })}>
+                    Stop sharing
+                  </Button>
+                </>
+              )}
+            </div>
+            {shared && slug && (
+              <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-secondary/40 p-2.5 text-sm">
+                <Link href={`/strategies/${slug}`} target="_blank" className="min-w-0 flex-1 truncate font-medium text-primary hover:underline">
+                  /strategies/{slug}
+                </Link>
+                <Button variant="outline" size="sm" onClick={copyShareLink}>
+                  {copied ? <Check className="h-4 w-4" aria-hidden /> : <Copy className="h-4 w-4" aria-hidden />} {copied ? "Copied" : "Copy link"}
+                </Button>
+                <Link href={`/strategies/${slug}`} target="_blank">
+                  <Button variant="ghost" size="sm">Open page</Button>
+                </Link>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       {/* Warnings — as prominent as performance */}
       {r.warnings.length > 0 && (
@@ -121,12 +230,16 @@ export function BacktestResultView({ runId }: { runId: string }) {
         <Metric label="CAGR" value={pct(m.cagrPct)} sub={`vs NIFTY ${pct(m.benchmarkCagrPct)}`} />
         <Metric label="Max drawdown" value={pct(m.maxDrawdownPct)} sub={`NIFTY ${pct(m.benchmarkMaxDdPct)}`} tone={m.maxDrawdownPct > 25 ? "bad" : undefined} />
         <Metric label="Sharpe" value={fmtNum(m.sharpe)} sub={`Sortino ${fmtNum(m.sortino)}`} tone={m.sharpe < 0.5 ? "bad" : undefined} />
+        <Metric label="Calmar" value={fmtNum(m.calmar ?? 0)} sub="CAGR ÷ max drawdown" />
         <Metric label="Win rate" value={pct(m.winRatePct)} sub={`${m.totalTrades} trades`} />
+        <Metric label="Profit factor" value={fmtNum(m.profitFactor)} sub={`Avg hold ${m.avgHoldingDays.toFixed(0)}d`} />
+        <Metric label="Expectancy / trade" value={fmtINR(m.expectancy ?? 0, true)} sub="average net P&L" tone={(m.expectancy ?? 0) < 0 ? "bad" : undefined} />
+        <Metric label="Avg win / Avg loss" value={`${fmtINR(m.avgWin ?? 0, true)} / ${fmtINR(m.avgLoss ?? 0, true)}`} sub={`Payoff ratio ${fmtNum(m.payoffRatio ?? 0)}`} />
+        <Metric label="Max losing streak" value={String(m.maxConsecutiveLosses ?? 0)} sub="trades in a row" />
         <Metric label="Exposure" value={pct(m.exposurePct)} sub={`Turnover ${m.turnoverX.toFixed(1)}x`} />
         <Metric label="Volatility (ann.)" value={pct(m.volatilityAnnPct)} sub={`Alpha ${pct(m.alphaPct)}`} />
         <Metric label="Final equity" value={fmtINR(m.finalEquity)} sub={`from ${fmtINR(r.config.initialCapital)}`} />
         <Metric label="Total charges" value={fmtINR(m.totalCharges)} sub={`slippage ${r.config.slippagePct}%`} />
-        <Metric label="Profit factor" value={fmtNum(m.profitFactor)} sub={`Avg hold ${m.avgHoldingDays.toFixed(0)}d`} />
         <Metric label="Best month" value={pct(m.bestMonthPct)} tone="up" />
         <Metric label="Worst month" value={pct(m.worstMonthPct)} tone={m.worstMonthPct < -10 ? "bad" : undefined} />
         <Metric label="Generated" value={fmtDateTime(r.generatedAt)} sub={`${r.dataInfo.bars} bars`} />
@@ -135,7 +248,7 @@ export function BacktestResultView({ runId }: { runId: string }) {
       {/* Charts */}
       <div className="grid gap-4 lg:grid-cols-2">
         <Card>
-          <CardHeader><CardTitle className="text-base">Equity curve vs NIFTY 50 buy & hold</CardTitle></CardHeader>
+          <CardHeader><CardTitle className="text-base">Equity curve vs NIFTY 50 buy &amp; hold</CardTitle></CardHeader>
           <CardContent>
             <EquityChart points={r.equityCurve} />
           </CardContent>
@@ -174,7 +287,7 @@ export function BacktestResultView({ runId }: { runId: string }) {
                     <TableHead>Exit</TableHead>
                     <TableHead className="text-right">Qty</TableHead>
                     <TableHead className="text-right">Entry → Exit</TableHead>
-                    <TableHead className="text-right">Net P&L</TableHead>
+                    <TableHead className="text-right">Net P&amp;L</TableHead>
                     <TableHead className="text-right">Return</TableHead>
                     <TableHead>Why</TableHead>
                   </TableRow>
@@ -215,6 +328,24 @@ export function BacktestResultView({ runId }: { runId: string }) {
               <Assump k="Benchmark" v={`${r.config.benchmark} buy & hold, same window`} />
               <Assump k="Risk-free rate" v={`${r.config.riskFreePct}% annualised`} />
               <Assump k="Data" v={`${r.dataInfo.source} · ${r.dataInfo.from} → ${r.dataInfo.to} · ${r.dataInfo.bars} bars · ${r.dataInfo.missingBars} gaps flagged`} />
+              {r.rules && (
+                <div className="mt-2 rounded-md border p-3 text-xs leading-relaxed">
+                  <p className="font-semibold text-sm">Custom rules</p>
+                  {r.rules.entry.map((c, i) => (
+                    <p key={`en-${i}`}><span className="text-muted-foreground">Entry {i + 1} (all must match):</span> {describeCondition(c)}</p>
+                  ))}
+                  {r.rules.exit.length > 0 ? (
+                    r.rules.exit.map((c, i) => (
+                      <p key={`ex-${i}`}><span className="text-muted-foreground">Exit {i + 1} (any may match):</span> {describeCondition(c)}</p>
+                    ))
+                  ) : (
+                    <p className="text-muted-foreground">No indicator exit rules.</p>
+                  )}
+                  <p className="text-muted-foreground">
+                    Risk exits: stop-loss {r.rules.stopLossPct}% · target {r.rules.targetPct}% · trailing stop {r.rules.trailingStopPct}% · max holding {r.rules.maxHoldingDays} days (0 = off)
+                  </p>
+                </div>
+              )}
               <p className="mt-2 text-xs text-muted-foreground">
                 Rates are indicative defaults — edit them to match your broker&apos;s charge sheet. Survivorship bias: delisted companies are absent from the universe, so results are optimistic.
               </p>

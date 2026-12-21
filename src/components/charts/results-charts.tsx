@@ -4,6 +4,7 @@ import {
   Area, AreaChart, CartesianGrid, Legend, Line, LineChart, ResponsiveContainer,
   Tooltip, XAxis, YAxis,
 } from "recharts";
+import type { EquityPoint } from "@/lib/engine/types";
 import { fmtINR, fmtPct } from "@/lib/utils";
 
 export interface EquityPointLite {
@@ -43,6 +44,55 @@ export function EquityChart({ points, height = 320 }: { points: EquityPointLite[
         <Legend formatter={(v: string) => (v === "equity" ? "Strategy" : "NIFTY 50 (buy & hold)")} />
         <Line type="monotone" dataKey="benchmark" stroke="hsl(var(--muted-foreground))" dot={false} strokeWidth={1.5} />
         <Line type="monotone" dataKey="equity" stroke="hsl(var(--primary))" dot={false} strokeWidth={2} />
+      </LineChart>
+    </ResponsiveContainer>
+  );
+}
+
+/** Overlay of several equity curves, each indexed to 100 at its first bar. */
+export function EquityCompareChart({
+  series,
+  height = 340,
+}: {
+  series: { id: string; label: string; points: EquityPoint[] }[];
+  height?: number;
+}) {
+  const COLORS = ["hsl(var(--primary))", "#f59e0b", "#14b8a6", "#8b5cf6", "#ef4444", "#3b82f6"];
+  const rows = new Map<string, Record<string, number | string>>();
+  series.forEach((s) => {
+    if (s.points.length === 0) return;
+    const base = s.points[0].equity || 1;
+    for (const p of s.points) {
+      const row = rows.get(p.ts) ?? { ts: p.ts };
+      row[s.id] = Math.round((p.equity / base) * 10000) / 100;
+      rows.set(p.ts, row);
+    }
+  });
+  const data = [...rows.values()].sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
+  return (
+    <ResponsiveContainer width="100%" height={height}>
+      <LineChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 4 }}>
+        <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
+        <XAxis dataKey="ts" tick={{ fontSize: 10 }} tickLine={false} minTickGap={40} tickFormatter={(v: string) => String(v).slice(0, 7)} />
+        <YAxis tick={{ fontSize: 10 }} tickLine={false} width={48} tickFormatter={(v: number) => `${v}`} />
+        <Tooltip
+          formatter={(value, name) => [`${Number(value).toFixed(1)}`, series.find((s) => s.id === name)?.label ?? String(name)]}
+          labelStyle={{ color: "hsl(var(--foreground))" }}
+          contentStyle={{ background: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: 8 }}
+        />
+        <Legend formatter={(v: string) => series.find((s) => s.id === v)?.label ?? v} />
+        {series.map((s, i) => (
+          <Line
+            key={s.id}
+            type="monotone"
+            dataKey={s.id}
+            name={s.label}
+            stroke={COLORS[i % COLORS.length]}
+            dot={false}
+            strokeWidth={2}
+            connectNulls
+          />
+        ))}
       </LineChart>
     </ResponsiveContainer>
   );

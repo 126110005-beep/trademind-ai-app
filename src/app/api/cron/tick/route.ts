@@ -1,21 +1,94 @@
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getEnv } from "@/lib/env";
-import { rsi } from "@/lib/engine/indicators";
+import { donchian, rsi, sma } from "@/lib/engine/indicators";
 import { getCandles, getQuotes } from "@/lib/market/data";
 import { processPendingPaperLimits } from "@/lib/orders/service";
+import { runAutoPaperStrategies } from "@/lib/strategies/auto";
+import { notifyUser } from "@/lib/notify";
 import { handler, jsonOk } from "@/lib/http";
 import { logger } from "@/lib/log";
 import { safeEqual } from "@/lib/crypto";
+import type { Alert } from "@prisma/client";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
+interface SymbolMarket {
+  price?: number;
+  rsiVal?: number | null;
+  prevClose?: number;
+  lastClose?: number;
+  prevSma200?: number;
+  lastSma200?: number;
+  high52?: number;
+}
+
+function evaluateAlert(
+  alert: Alert,
+  m: SymbolMarket
+): { hit: boolean; value: number; message: string } {
+  const th = alert.threshold;
+  switch (alert.kind) {
+    case "PRICE_ABOVE":
+    case "PRICE_BELOW": {
+      if (m.price === undefined) return { hit: false, value: 0, message: "" };
+      const hit = alert.kind === "PRICE_ABOVE" ? m.price >= th : m.price <= th;
+      return {
+        hit,
+        value: m.price,
+        message: `Price is ₹${m.price.toFixed(2)} — crossed your ${alert.kind === "PRICE_ABOVE" ? "above" : "below"} threshold of ₹${th}.`,
+      };
+    }
+    case "RSI_ABOVE":
+    case "RSI_BELOW": {
+      if (m.rsiVal === undefined || m.rsiVal === null) return { hit: false, value: 0, message: "" };
+      const hit = alert.kind === "RSI_ABOVE" ? m.rsiVal >= th : m.rsiVal <= th;
+      return {
+        hit,
+        value: m.rsiVal,
+        message: `RSI(14) is ${m.rsiVal.toFixed(2)} — crossed your ${alert.kind === "RSI_ABOVE" ? "above" : "below"} threshold of ${th}.`,
+      };
+    }
+    case "SMA200_CROSS_ABOVE":
+    case "SMA200_CROSS_BELOW": {
+      const { prevClose, lastClose, prevSma200, lastSma200 } = m;
+      if (
+        prevClose === undefined ||
+        lastClose === undefined ||
+        prevSma200 === undefined ||
+        lastSma200 === undefined
+      ) {
+        return { hit: false, value: 0, message: "" };
+      }
+      const hit =
+        alert.kind === "SMA200_CROSS_ABOVE"
+          ? prevClose <= prevSma200 && lastClose > lastSma200
+          : prevClose >= prevSma200 && lastClose < lastSma200;
+      return {
+        hit,
+        value: lastClose,
+        message: `Close ₹${lastClose.toFixed(2)} crossed ${alert.kind === "SMA200_CROSS_ABOVE" ? "above" : "below"} its 200-day average (₹${lastSma200.toFixed(2)}).`,
+      };
+    }
+    case "HIGH_52W_BREAKOUT": {
+      if (m.high52 === undefined || m.lastClose === undefined) return { hit: false, value: 0, message: "" };
+      const hit = m.lastClose > m.high52;
+      return {
+        hit,
+        value: m.lastClose,
+        message: `Close ₹${m.lastClose.toFixed(2)} broke above the prior 52-week high (₹${m.high52.toFixed(2)}).`,
+      };
+    }
+  }
+}
+
 /**
- * Cron tick: alert evaluation + paper limit-order matching.
- * Protected by CRON_SECRET (Authorization: Bearer <CRON_SECRET>); fails closed when unset.
- * Wired to Vercel Cron every 5 minutes (see vercel.json) or GitHub Actions.
+ * Cron tick: alert evaluation + paper limit-order matching + auto paper
+ * strategies. Protected by CRON_SECRET (Authorization: Bearer <CRON_SECRET>);
+ * fails closed when unset. Wired to Vercel Cron (daily on Hobby, see
+ * vercel.json) or any external scheduler.
  */
 const GET = handler(async (req: NextRequest) => {
   // Fail closed: the tick must never run without a configured secret.
@@ -33,53 +106,80 @@ const GET = handler(async (req: NextRequest) => {
   // Evaluate active alerts.
   const alerts = await prisma.alert.findMany({ where: { status: "ACTIVE" } });
   let triggered = 0;
-  const bySymbol = new Map<string, typeof alerts>();
+  const bySymbol = new Map<string, Alert[]>();
   for (const a of alerts) {
     const arr = bySymbol.get(a.symbol) ?? [];
     arr.push(a);
     bySymbol.set(a.symbol, arr);
   }
   for (const [symbol, group] of bySymbol) {
-    const quotes = await getQuotes([symbol]);
-    const price = quotes[0]?.lastPrice;
-    let rsiVal: number | null = null;
-    if (group.some((a) => a.kind.startsWith("RSI"))) {
-      const { candles } = await getCandles(symbol, { limit: 200 });
-      if (candles.length > 15) {
-        const vals = rsi(candles.map((c) => c.close), 14);
-        const last = vals[vals.length - 1];
-        rsiVal = Number.isNaN(last) ? null : last;
+    const m: SymbolMarket = {};
+    try {
+      const quotes = await getQuotes([symbol]);
+      m.price = quotes[0]?.lastPrice;
+    } catch {
+      // quote failure: price alerts simply do not trigger this tick
+    }
+    const needsCandles = group.some((a) => a.kind !== "PRICE_ABOVE" && a.kind !== "PRICE_BELOW");
+    if (needsCandles) {
+      try {
+        const { candles } = await getCandles(symbol, { limit: 300 });
+        const closes = candles.map((c) => c.close);
+        const n = closes.length;
+        if (n >= 2) {
+          m.prevClose = closes[n - 2];
+          m.lastClose = closes[n - 1];
+        }
+        if (group.some((a) => a.kind === "RSI_ABOVE" || a.kind === "RSI_BELOW") && n > 15) {
+          const vals = rsi(closes, 14);
+          const last = vals[n - 1];
+          m.rsiVal = Number.isNaN(last) ? null : last;
+        }
+        if (
+          group.some((a) => a.kind === "SMA200_CROSS_ABOVE" || a.kind === "SMA200_CROSS_BELOW") &&
+          n >= 202
+        ) {
+          const vals = sma(closes, 200);
+          const prev = vals[n - 2];
+          const last = vals[n - 1];
+          if (!Number.isNaN(prev) && !Number.isNaN(last)) {
+            m.prevSma200 = prev;
+            m.lastSma200 = last;
+          }
+        }
+        if (group.some((a) => a.kind === "HIGH_52W_BREAKOUT") && n > 253) {
+          const upper = donchian(candles, 252).upper;
+          const last = upper[n - 1];
+          if (!Number.isNaN(last)) m.high52 = last;
+        }
+      } catch {
+        // candle failure: indicator alerts simply do not trigger this tick
       }
     }
+
     for (const alert of group) {
-      let hit = false;
-      let value = 0;
-      if ((alert.kind === "PRICE_ABOVE" || alert.kind === "PRICE_BELOW") && price) {
-        value = price;
-        hit = alert.kind === "PRICE_ABOVE" ? price >= alert.threshold : price <= alert.threshold;
-      } else if ((alert.kind === "RSI_ABOVE" || alert.kind === "RSI_BELOW") && rsiVal !== null) {
-        value = rsiVal;
-        hit = alert.kind === "RSI_ABOVE" ? rsiVal >= alert.threshold : rsiVal <= alert.threshold;
-      }
+      const { hit, value, message } = evaluateAlert(alert, m);
       await prisma.alert.update({
         where: { id: alert.id },
         data: { lastCheckedAt: new Date(), ...(hit ? { status: "TRIGGERED", triggeredAt: new Date(), triggeredValue: value } : {}) },
       });
       if (hit) {
         triggered++;
-        await prisma.notification.create({
-          data: {
-            userId: alert.userId,
-            title: `Alert: ${alert.symbol}`,
-            body: `${alert.kind === "PRICE_ABOVE" || alert.kind === "PRICE_BELOW" ? "Price" : "RSI(14)"} is ${value.toFixed(2)} — crossed your ${alert.kind.replace("_", " ").toLowerCase()} threshold of ${alert.threshold}.`,
-          },
-        });
+        await notifyUser(alert.userId, `Alert: ${alert.symbol}`, message);
       }
     }
   }
 
-  logger.info("cron_tick", { filled, triggered });
-  return jsonOk({ ok: true, paperLimitFills: filled, alertsTriggered: triggered });
+  // Auto paper trading on the latest completed daily candle.
+  let autoPaper: { evaluated: number; orders: number; skipped: number; errors: number } | null = null;
+  try {
+    autoPaper = await runAutoPaperStrategies();
+  } catch (e) {
+    logger.error("auto_paper_run_failed", { err: String(e) });
+  }
+
+  logger.info("cron_tick", { filled, triggered, autoPaper });
+  return jsonOk({ ok: true, paperLimitFills: filled, alertsTriggered: triggered, autoPaper });
 });
 
 export { GET };

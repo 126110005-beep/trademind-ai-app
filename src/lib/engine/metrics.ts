@@ -91,6 +91,24 @@ export function computeMetrics(
 
   const totalCharges = trades.reduce((a, t) => a + t.charges, 0);
 
+  // Extra trade statistics
+  const avgWin = wins.length ? grossProfit / wins.length : 0;
+  const avgLoss = losses.length ? grossLoss / losses.length : 0;
+  const netTotal = trades.reduce((a, t) => a + t.netPnl, 0);
+  const expectancy = trades.length ? netTotal / trades.length : 0;
+  const payoffRatio = avgLoss > 0 ? avgWin / avgLoss : avgWin > 0 ? 999 : 0;
+  let maxConsecutiveLosses = 0;
+  let streak = 0;
+  for (const t of trades) {
+    if (t.netPnl < 0) {
+      streak++;
+      maxConsecutiveLosses = Math.max(maxConsecutiveLosses, streak);
+    } else {
+      streak = 0;
+    }
+  }
+  const calmar = maxDd > 0 ? cagrPct / (maxDd * 100) : 0;
+
   return {
     totalReturnPct,
     cagrPct,
@@ -111,6 +129,12 @@ export function computeMetrics(
     alphaPct: cagrPct - benchCagr,
     totalCharges,
     finalEquity,
+    expectancy,
+    avgWin,
+    avgLoss,
+    payoffRatio,
+    maxConsecutiveLosses,
+    calmar,
   };
 }
 

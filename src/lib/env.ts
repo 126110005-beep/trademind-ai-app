@@ -24,6 +24,7 @@ const EnvSchema = z.object({
   DATA_SOURCE: z.enum(["yahoo", "demo", "upstox"]).default("yahoo"),
   MAIL_FROM: z.string().default("TradeMind AI <no-reply@trademind.local>"),
   SMTP_URL: z.string().optional(),
+  TELEGRAM_BOT_TOKEN: z.string().optional(),
   UPSTOX_CLIENT_ID: z.string().optional(),
   UPSTOX_CLIENT_SECRET: z.string().optional(),
   UPSTOX_REDIRECT_URI: z.string().optional(),

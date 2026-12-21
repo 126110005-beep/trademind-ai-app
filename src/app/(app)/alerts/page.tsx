@@ -25,18 +25,32 @@ const KINDS = [
   ["PRICE_BELOW", "Price falls below"],
   ["RSI_ABOVE", "RSI(14) rises above"],
   ["RSI_BELOW", "RSI(14) falls below"],
+  ["SMA200_CROSS_ABOVE", "Price crosses above 200-day average"],
+  ["SMA200_CROSS_BELOW", "Price crosses below 200-day average"],
+  ["HIGH_52W_BREAKOUT", "Price breaks prior 52-week high"],
 ] as const;
+
+type AlertKindValue = (typeof KINDS)[number][0];
+
+function kindNeedsThreshold(kind: string): boolean {
+  return kind === "PRICE_ABOVE" || kind === "PRICE_BELOW" || kind === "RSI_ABOVE" || kind === "RSI_BELOW";
+}
 
 export default function AlertsPage() {
   const qc = useQueryClient();
   const { data, isLoading } = useQuery({ queryKey: ["alerts"], queryFn: () => api<AlertsResp>("/api/alerts"), refetchInterval: 15_000 });
 
   const [symbol, setSymbol] = useState("");
-  const [kind, setKind] = useState<AlertKind>("PRICE_ABOVE");
+  const [kind, setKind] = useState<AlertKindValue>("PRICE_ABOVE");
   const [threshold, setThreshold] = useState("");
+  const needsThreshold = kindNeedsThreshold(kind);
 
   const create = useMutation({
-    mutationFn: () => api("/api/alerts", { method: "POST", body: { symbol: symbol.trim().toUpperCase(), kind, threshold: Number(threshold) } }),
+    mutationFn: () =>
+      api("/api/alerts", {
+        method: "POST",
+        body: { symbol: symbol.trim().toUpperCase(), kind, threshold: needsThreshold ? Number(threshold) : 0 },
+      }),
     onSuccess: () => {
       toast.success("Alert created");
       setSymbol("");
@@ -77,7 +91,7 @@ export default function AlertsPage() {
           </div>
           <div className="grid gap-1.5">
             <Label htmlFor="al-kind">Condition</Label>
-            <Select value={kind} onValueChange={(v) => setKind(v as AlertKind)}>
+            <Select value={kind} onValueChange={(v) => setKind(v as AlertKindValue)}>
               <SelectTrigger id="al-kind"><SelectValue /></SelectTrigger>
               <SelectContent>
                 {KINDS.map(([v, l]) => <SelectItem key={v} value={v}>{l}</SelectItem>)}
@@ -85,17 +99,27 @@ export default function AlertsPage() {
             </Select>
           </div>
           <div className="grid gap-1.5">
-            <Label htmlFor="al-threshold">Threshold</Label>
-            <Input id="al-threshold" type="number" step="0.05" value={threshold} onChange={(e) => setThreshold(e.target.value)} />
+            <Label htmlFor="al-threshold">Threshold{needsThreshold ? "" : " (not needed)"}</Label>
+            <Input
+              id="al-threshold"
+              type="number"
+              step="0.05"
+              disabled={!needsThreshold}
+              placeholder={needsThreshold ? "" : "No threshold"}
+              value={needsThreshold ? threshold : ""}
+              onChange={(e) => setThreshold(e.target.value)}
+            />
           </div>
           <div className="flex items-end">
-            <Button className="w-full" disabled={!symbol.trim() || !threshold || create.isPending} onClick={() => create.mutate()}>
+            <Button className="w-full" disabled={!symbol.trim() || (needsThreshold && !threshold) || create.isPending} onClick={() => create.mutate()}>
               <Bell className="h-4 w-4" aria-hidden /> Create
             </Button>
           </div>
           <p className="text-xs text-muted-foreground sm:col-span-4">
-            Alert evaluation runs on a cron tick (every 5 minutes when deployed) against real
-            NSE quotes (Yahoo Finance, may be delayed). RSI thresholds refer to RSI(14) on daily closes.
+            Alert evaluation runs on the cron tick (daily on the Vercel Hobby plan) against real NSE
+            quotes (Yahoo Finance, may be delayed). RSI uses 14-day closes; 200-day average and 52-week-high
+            alerts use daily closes and need no threshold. Triggered alerts also go to your email and
+            Telegram if you set them up in Settings → Alert channels.
           </p>
         </CardContent>
       </Card>
@@ -113,7 +137,8 @@ export default function AlertsPage() {
                 <li key={a.id} className="flex items-center justify-between gap-3 px-4 py-3">
                   <div>
                     <p className="text-sm font-medium">
-                      {a.symbol} — {KINDS.find(([v]) => v === a.kind)?.[1] ?? a.kind} <b className="tabular">{a.threshold}</b>
+                      {a.symbol} — {KINDS.find(([v]) => v === a.kind)?.[1] ?? a.kind}{" "}
+                      {kindNeedsThreshold(a.kind) && <b className="tabular">{a.threshold}</b>}
                     </p>
                     <p className="text-xs text-muted-foreground">
                       {a.status === "TRIGGERED"

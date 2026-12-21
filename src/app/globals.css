@@ -311,3 +311,27 @@
   padding-top: 0.25rem;
   border-top: 1px solid hsl(var(--border) / 0.7);
 }
+
+/* Print-friendly reports: hide app chrome and let the report fill the page. */
+@media print {
+  header,
+  aside,
+  nav,
+  .no-print {
+    display: none !important;
+  }
+  main {
+    padding: 0 !important;
+  }
+  body {
+    background: #fff !important;
+  }
+  .print-report,
+  .print-report .bg-card {
+    background: #fff !important;
+    box-shadow: none !important;
+  }
+  .print-break-avoid {
+    break-inside: avoid;
+  }
+}

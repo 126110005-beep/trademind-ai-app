@@ -171,3 +171,28 @@ docker compose --profile postgres up
 `.github/workflows/cron.yml` runs the tick against your deployed `/api/cron/tick` every 5
 minutes with `CRON_SECRET` from repo secrets. Enable only if you disable Vercel Cron to avoid
 double-ticking.
+
+## Strategy builder, auto paper, sharing and alert channels
+
+- **Strategy Builder** (`/lab/builder`): no-code rules (SMA, EMA, RSI, MACD, Bollinger,
+  ATR, 52-week high/low, rolling VWAP, fixed value) with stop-loss, target, trailing stop
+  and max holding exits. Saved rows live in `SavedStrategy` (`rulesJson` for custom rules).
+- **Auto paper trading**: turn on *Auto paper* on a saved strategy. It runs inside
+  `/api/cron/tick`, evaluates the last **completed** daily candle and places PAPER market
+  orders only, inside the user's risk limits. One order per bar per side (idempotent).
+- **Cron cadence**: Vercel Hobby allows one cron run per day; `vercel.json` runs at 04:00 UTC
+  (09:30 IST). Price/RSI/200-day-average/52-week alerts and auto paper are therefore checked
+  once a day. For 5-minute checks, use an external scheduler that calls `/api/cron/tick`
+  with `Authorization: Bearer <CRON_SECRET>` (and remove the Vercel cron to avoid double ticks).
+- **TradingView webhook**: Settings → TradingView webhook → Generate. Use the URL as the
+  alert webhook URL with a JSON message such as
+  `{"symbol":"RELIANCE","side":"BUY","quantity":5,"id":"{{timenum}}"}`. Always PAPER orders.
+- **Alert channels** (optional, free tiers available):
+  - Email: set `SMTP_URL` (and `MAIL_FROM`). Users can turn email alerts on/off in Settings.
+  - Telegram: set `TELEGRAM_BOT_TOKEN` (from @BotFather). Users enter their chat ID in Settings.
+- **Public sharing**: *Share* on a backtest publishes it at `/strategies/<slug>`; the
+  `/strategies` page lists all shared runs and lets signed-in users copy one into their lab.
+- **Database**: the migration adds `User.telegramChatId`, `User.emailAlertsEnabled`,
+  `User.webhookToken`, `BacktestRun.isPublic`, `BacktestRun.publicSlug`,
+  `BacktestRun.description`, `SavedStrategy.{symbol,rulesJson,autoPaper,lastAutoBar,lastAutoAt}`
+  and the extra `AlertKind` values. Run `npx prisma db push` against any new database.

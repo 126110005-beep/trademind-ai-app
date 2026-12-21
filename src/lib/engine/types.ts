@@ -139,6 +139,13 @@ export interface BacktestMetrics {
   alphaPct: number;
   totalCharges: number;
   finalEquity: number;
+  /** Extra trade statistics (added later; may be missing in older saved runs). */
+  expectancy?: number;
+  avgWin?: number;
+  avgLoss?: number;
+  payoffRatio?: number;
+  maxConsecutiveLosses?: number;
+  calmar?: number;
 }
 
 export interface MonthlyReturn {
@@ -183,6 +190,8 @@ export interface BacktestResult {
   label: string;
   params: Record<string, number>;
   config: FeeConfig;
+  /** Present only for saved no-code custom strategies. */
+  rules?: import("./custom").CustomRules;
   metrics: BacktestMetrics;
   equityCurve: EquityPoint[];
   trades: Trade[];

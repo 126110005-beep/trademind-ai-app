@@ -102,18 +102,110 @@ export const backtestConfigSchema = z.object({
     .default({ enabled: true, steps: 5 }),
 });
 
-export const backtestSchema = z.object({
-  strategyId: z.enum([
-    "sma_crossover",
-    "rsi_mean_reversion",
-    "donchian_breakout",
-    "momentum_rotation",
-    "bollinger_reversion",
-  ]),
-  symbol: symbolParamSchema,
-  params: z.record(z.string(), z.union([z.number(), z.string(), z.boolean()])).default({}),
-  config: backtestConfigSchema.prefault({}),
-  label: z.string().trim().max(80).optional(),
+export const BUILT_IN_STRATEGY_IDS = [
+  "sma_crossover",
+  "rsi_mean_reversion",
+  "donchian_breakout",
+  "momentum_rotation",
+  "bollinger_reversion",
+] as const;
+
+export const operandKindSchema = z.enum([
+  "PRICE",
+  "SMA",
+  "EMA",
+  "RSI",
+  "MACD",
+  "MACD_SIGNAL",
+  "BOLL_UPPER",
+  "BOLL_LOWER",
+  "ATR",
+  "HIGH_52W",
+  "LOW_52W",
+  "VWAP",
+  "CONST",
+]);
+
+export const operandSchema = z
+  .object({
+    kind: operandKindSchema,
+    period: z.number().int().min(1).max(300).optional(),
+    value: z.number().finite().min(-1_000_000).max(1_000_000).optional(),
+  })
+  .refine((o) => o.kind !== "CONST" || o.value !== undefined, {
+    message: "A fixed value is required when the operand is \"Fixed value\"",
+  });
+
+export const ruleConditionSchema = z.object({
+  left: operandSchema,
+  op: z.enum(["CROSSES_ABOVE", "CROSSES_BELOW", "GREATER_THAN", "LESS_THAN"]),
+  right: operandSchema,
+});
+
+export const customRulesSchema = z.object({
+  entry: z.array(ruleConditionSchema).min(1, "Add at least one entry rule").max(3),
+  exit: z.array(ruleConditionSchema).max(3).default([]),
+  stopLossPct: z.number().min(0).max(50).default(0),
+  targetPct: z.number().min(0).max(200).default(0),
+  trailingStopPct: z.number().min(0).max(50).default(0),
+  maxHoldingDays: z.number().int().min(0).max(500).default(0),
+});
+
+export const backtestSchema = z
+  .object({
+    strategyId: z.enum([...BUILT_IN_STRATEGY_IDS, "custom"]),
+    symbol: symbolParamSchema,
+    params: z.record(z.string(), z.union([z.number(), z.string(), z.boolean()])).default({}),
+    customRules: customRulesSchema.optional(),
+    config: backtestConfigSchema.prefault({}),
+    label: z.string().trim().max(80).optional(),
+  })
+  .superRefine((d, ctx) => {
+    if (d.strategyId === "custom" && !d.customRules) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Custom strategies need entry/exit rules",
+        path: ["customRules"],
+      });
+    }
+  });
+
+export const savedStrategySchema = z
+  .object({
+    name: z.string().trim().min(1, "Name is required").max(80),
+    strategyId: z.enum([...BUILT_IN_STRATEGY_IDS, "custom"]),
+    symbol: symbolParamSchema,
+    params: z.record(z.string(), z.union([z.number(), z.string(), z.boolean()])).default({}),
+    customRules: customRulesSchema.optional(),
+    autoPaper: z.boolean().default(false),
+  })
+  .superRefine((d, ctx) => {
+    if (d.strategyId === "custom" && !d.customRules) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Custom strategies need entry/exit rules",
+        path: ["customRules"],
+      });
+    }
+  });
+
+export const savedStrategyPatchSchema = z.object({
+  autoPaper: z.boolean().optional(),
+  name: z.string().trim().min(1).max(80).optional(),
+});
+
+export const backtestShareSchema = z.object({
+  shared: z.boolean(),
+  description: z.string().trim().max(280).optional(),
+});
+
+export const notificationSettingsSchema = z.object({
+  telegramChatId: z
+    .string()
+    .trim()
+    .max(32)
+    .refine((v) => v === "" || /^-?\d{5,20}$/.test(v), "Enter a numeric Telegram chat ID"),
+  emailAlertsEnabled: z.boolean(),
 });
 
 export const orderSchema = z
@@ -134,11 +226,26 @@ export const orderSchema = z
 
 export const cancelOrderSchema = z.object({ orderId: z.string().min(5) });
 
-export const alertCreateSchema = z.object({
-  symbol: symbolParamSchema,
-  kind: z.enum(["PRICE_ABOVE", "PRICE_BELOW", "RSI_ABOVE", "RSI_BELOW"]),
-  threshold: z.number().finite(),
-});
+export const alertCreateSchema = z
+  .object({
+    symbol: symbolParamSchema,
+    kind: z.enum([
+      "PRICE_ABOVE",
+      "PRICE_BELOW",
+      "RSI_ABOVE",
+      "RSI_BELOW",
+      "SMA200_CROSS_ABOVE",
+      "SMA200_CROSS_BELOW",
+      "HIGH_52W_BREAKOUT",
+    ]),
+    threshold: z.number().finite().default(0),
+  })
+  .refine(
+    (d) =>
+      !["PRICE_ABOVE", "PRICE_BELOW", "RSI_ABOVE", "RSI_BELOW"].includes(d.kind) ||
+      d.threshold !== 0,
+    { message: "Enter a non-zero threshold", path: ["threshold"] }
+  );
 
 export const riskSettingSchema = z.object({
   maxOrderValue: z.number().min(1000).max(10_000_000),

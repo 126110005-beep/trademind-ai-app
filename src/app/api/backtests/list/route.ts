@@ -18,6 +18,8 @@ const GET = handler(async () => {
       paramsJson: true,
       createdAt: true,
       status: true,
+      isPublic: true,
+      publicSlug: true,
     },
   });
   return jsonOk({

@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
-  Bell, BookOpen, ChartCandlestick, CircleUser, FlaskConical,
+  Bell, BookOpen, ChartCandlestick, CircleUser, FlaskConical, Globe,
   LayoutDashboard, LineChart, LogOut, Menu, Moon, Search, Settings,
   ShieldAlert, Sun, Wallet, X,
 } from "lucide-react";
@@ -29,10 +29,11 @@ const NAV = [
   { href: "/alerts", label: "Alerts", icon: Bell },
   { href: "/audit", label: "Audit Log", icon: ShieldAlert },
   { href: "/broker", label: "Broker", icon: BookOpen },
+  { href: "/strategies", label: "Shared", icon: Globe },
   { href: "/settings", label: "Settings", icon: Settings },
 ];
 
-const MOBILE_NAV = [NAV[0], NAV[1], NAV[2], NAV[4], NAV[8]];
+const MOBILE_NAV = [NAV[0], NAV[1], NAV[2], NAV[4], NAV[NAV.length - 1]];
 
 const TITLES: Record<string, string> = {
   "/dashboard": "Dashboard",
@@ -43,6 +44,7 @@ const TITLES: Record<string, string> = {
   "/alerts": "Alerts",
   "/audit": "Audit Log",
   "/broker": "Broker",
+  "/strategies": "Shared strategies",
   "/settings": "Settings",
   "/trade": "Trade",
   "/onboarding": "Welcome",

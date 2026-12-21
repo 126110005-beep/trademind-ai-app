@@ -1,6 +1,7 @@
 import { computeMetrics, computeMonthlyReturns } from "./metrics";
 import { computeCharges } from "./charges";
 import { defaultParams, getStrategy } from "./strategies";
+import { buildCustomStrategy, type CustomRules } from "./custom";
 import type {
   BacktestResult,
   Candle,
@@ -164,6 +165,8 @@ export interface RunBacktestArgs {
   params: Record<string, number>;
   config: FeeConfig;
   dataInfo: { source: string; missingBars: number };
+  /** When present, runs a no-code custom strategy instead of a built-in id. */
+  customRules?: CustomRules;
 }
 
 /**
@@ -171,7 +174,7 @@ export interface RunBacktestArgs {
  * engine module has zero knowledge of brokers, users or order execution.
  */
 export function runBacktest(args: RunBacktestArgs): BacktestResult {
-  const strategy = getStrategy(args.strategyId);
+  const strategy = args.customRules ? buildCustomStrategy(args.customRules) : getStrategy(args.strategyId);
   if (!strategy) throw new Error(`Unknown strategy: ${args.strategyId}`);
   currentStrategy = strategy;
 
@@ -283,11 +286,14 @@ export function runBacktest(args: RunBacktestArgs): BacktestResult {
 
   // ---- Parameter sensitivity heatmap ----
   let sensitivity: BacktestResult["sensitivity"] = null;
-  if (config.sensitivity.enabled) {
-    const [paramA, paramB] = strategy.sensitivityParams;
-    const defs = strategy.params;
-    const defA = defs.find((d) => d.key === paramA)!;
-    const defB = defs.find((d) => d.key === paramB)!;
+  const [sweepA, sweepB] = strategy.sensitivityParams;
+  const sweepDefA = strategy.params.find((d) => d.key === sweepA);
+  const sweepDefB = strategy.params.find((d) => d.key === sweepB);
+  if (config.sensitivity.enabled && sweepDefA && sweepDefB) {
+    const paramA = sweepA;
+    const paramB = sweepB;
+    const defA = sweepDefA;
+    const defB = sweepDefB;
     const steps = config.sensitivity.steps;
     const cells: SensitivityCell[] = [];
     for (let a = 0; a < steps; a++) {
@@ -326,6 +332,7 @@ export function runBacktest(args: RunBacktestArgs): BacktestResult {
     symbol: args.symbol,
     label: args.label || `${strategy.name} · ${args.symbol}`,
     params,
+    ...(args.customRules ? { rules: args.customRules } : {}),
     config,
     metrics,
     equityCurve,

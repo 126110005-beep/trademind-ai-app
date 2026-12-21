@@ -1,0 +1,21 @@
+import { NextRequest } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { randomToken } from "@/lib/crypto";
+import { notificationSettingsPayload } from "@/lib/notification-settings";
+import { audit } from "@/lib/audit";
+import { assertCsrf, handler, jsonOk, requireUser } from "@/lib/http";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+/** Generates (or rotates) the user's TradingView webhook token. */
+const POST = handler(async (req: NextRequest) => {
+  await assertCsrf(req);
+  const user = await requireUser();
+  const token = `tmwh_${randomToken(24)}`;
+  await prisma.user.update({ where: { id: user.id }, data: { webhookToken: token } });
+  await audit({ userId: user.id, category: "ACCOUNT", action: "ACCOUNT.WEBHOOK_TOKEN_ROTATED" });
+  return jsonOk(await notificationSettingsPayload(user.id));
+});
+
+export { POST };
