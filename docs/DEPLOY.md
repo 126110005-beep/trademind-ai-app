@@ -54,6 +54,9 @@ application-level enforcement alone, or wire Supabase Auth per the checklist.
    | Key | Value |
    | --- | --- |
    | `DATABASE_URL` | the Supabase pooled URI from step A.1 |
+   | `NEXT_PUBLIC_SUPABASE_URL` | `https://<ref>.supabase.co` (Project Settings → API) |
+   | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | the project's publishable / anon key |
+   | `SUPABASE_SERVICE_ROLE_KEY` | the project's secret / service-role key (server only) |
    | `SESSION_SECRET` | `openssl rand -base64 48` output |
    | `TOKEN_ENCRYPTION_KEY` | `openssl rand -hex 32` output |
    | `APP_URL` | `https://<your-app>.vercel.app` |
@@ -121,14 +124,27 @@ Checklist (all must be true; enforced where technically possible, audited always
 6. Per-user: risk acknowledgement (already required), kill switch off, limits configured.
 7. Per-order: explicit confirmation in the ticket; live orders are LIMIT-only by schema.
 
-### 4. Supabase Auth (optional managed auth)
+### 4. Supabase Auth (wired)
 
-The demo auth stack is intentional (zero-credential). To move to Supabase Auth:
-1. Enable Email provider in Supabase → configure SMTP or use their built-in.
-2. Replace `src/lib/auth/session.ts` with `@supabase/ssr` session handling (the rest of the
-   app consumes the same `SessionUser` shape — swap in one file).
-3. Wire RLS with `auth.uid()` claims (see A.2), and drop the own-tables session model if
-   desired.
+Sign-up, sign-in, logout, password change and password reset now run through Supabase Auth
+(`@supabase/ssr`). Accounts appear in Supabase → **Authentication → Users** and are mirrored
+into the local `User` table with the same id, so all app data still works.
+
+1. Required env vars: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`,
+   `SUPABASE_SERVICE_ROLE_KEY` (the service-role key is used to migrate legacy accounts
+   and to delete users).
+2. Supabase → Authentication → **URL Configuration**: set Site URL to your app URL and add
+   `<APP_URL>/auth/callback` (plus `http://localhost:3000/auth/callback` for local dev) to
+   the Redirect URLs.
+3. Accounts created before this upgrade migrate automatically: on their next sign-in with
+   the old password (or via password reset), the old row and all its data are moved to the
+   new Supabase Auth user id.
+4. Email confirmation: this project sets `mailer_autoconfirm=true` so demo sign-up works
+   without an email server. For production, configure custom SMTP in Supabase, set
+   `mailer_autoconfirm=false`, and password-reset / verification emails will be delivered.
+5. Key code: `src/lib/supabase/server.ts`, `src/lib/supabase/admin.ts`,
+   `src/lib/auth/session.ts`, `src/middleware.ts`, `src/app/auth/callback/route.ts`.
+6. RLS is still optional; wire it with `auth.uid()` claims (see A.2) if you enable it.
 
 ### 5. Upstash Redis (optional, multi-instance rate limiting)
 

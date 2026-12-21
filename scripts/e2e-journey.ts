@@ -49,9 +49,8 @@ function storeCookies(j: Jar, res: Response) {
     const eq = pair.indexOf("=");
     const name = pair.slice(0, eq).trim();
     const value = pair.slice(eq + 1).trim();
-    if (value && name === "tm_csrf") j.cookies.set(name, value);
-    else if (name === "tm_session" && value) j.cookies.set(name, value);
-    else if (name === "tm_session" && !value) j.cookies.delete(name);
+    if (value) j.cookies.set(name, value);
+    else j.cookies.delete(name);
   }
 }
 
@@ -91,12 +90,11 @@ async function signupVerifyAndAck(email: string): Promise<Jar> {
   await req(j, "GET", "/login");
   const s = await req(j, "POST", "/api/auth/signup", { email, password, name: "E2E User", acceptRisk: true });
   if (s.status !== 200) throw new Error(`signup failed: ${s.status} ${JSON.stringify(s.data)}`);
-  const verifyUrl: string | undefined = s.data?.verifyUrl;
-  check(`signup ${email} (demo verify link returned)`, !!verifyUrl);
-  if (verifyUrl) {
-    const token = new URL(verifyUrl).searchParams.get("token")!;
-    const v = await req(j, "POST", "/api/auth/verify-email", { token });
-    check("email verified via demo link", v.status === 200 && v.data?.ok === true);
+  check(`signup ${email}`, s.status === 200 && s.data?.ok === true);
+  // Supabase Auth emails a confirmation link if auto-confirm is off; the e2e
+  // environment expects auto-confirm on (or a pre-verified session).
+  if (s.data?.needsVerification) {
+    console.log("  ! signup needs email confirmation — set mailer_autoconfirm=true in Supabase for e2e");
   }
   const ack = await req(j, "POST", "/api/onboarding/risk-ack", { version: "2026-12-01", acknowledged: true });
   check("risk acknowledged", ack.status === 200);

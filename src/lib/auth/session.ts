@@ -1,13 +1,14 @@
-import { cookies } from "next/headers";
-import { addDays } from "date-fns";
+import type { User as AuthUser } from "@supabase/supabase-js";
+import type { User as LocalUser } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { hashToken, randomToken } from "@/lib/crypto";
-import { getEnv } from "@/lib/env";
-import type { User } from "@prisma/client";
+import { randomToken } from "@/lib/crypto";
+import { ensureUserDefaults } from "@/lib/orders/service";
+import { verifyPassword } from "@/lib/auth/password";
+import { createSupabaseAdminClient } from "@/lib/supabase/admin";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
 
-export const SESSION_COOKIE = "tm_session";
+/** CSRF double-submit cookie. Readable by JS, echoed as x-csrf-token. */
 export const CSRF_COOKIE = "tm_csrf";
-const SESSION_DAYS = 7;
 
 export interface SessionUser {
   id: string;
@@ -18,83 +19,172 @@ export interface SessionUser {
   killSwitch: boolean;
 }
 
+function displayName(authUser: AuthUser): string {
+  const raw = authUser.user_metadata?.name ?? authUser.user_metadata?.full_name;
+  return typeof raw === "string" ? raw.trim().slice(0, 80) : "";
+}
+
 /**
- * Creates a DB-backed session. The cookie holds an opaque random token; the
- * database stores only its SHA-256 hash. Sessions are revocable and never
- * contain user data, so they are safe for the client to hold.
+ * Moves a pre-Supabase local account (and all its rows) to the Supabase Auth
+ * user id, so existing app data stays attached after the upgrade.
  */
-export async function createSession(
-  userId: string,
-  meta: { ip?: string; userAgent?: string } = {}
-): Promise<string> {
-  const token = randomToken(32);
-  await prisma.session.create({
+async function rekeyLegacyUser(
+  legacy: LocalUser,
+  newId: string,
+  verified: boolean,
+  metaName: string
+): Promise<LocalUser> {
+  const email = legacy.email.toLowerCase();
+  return prisma.$transaction(async (tx) => {
+    await tx.user.create({
+      data: {
+        id: newId,
+        email: `migrating-${newId}@pending.local`,
+        passwordHash: "",
+        name: metaName || legacy.name,
+        emailVerified: verified || legacy.emailVerified,
+        riskAcknowledgedAt: legacy.riskAcknowledgedAt,
+        riskVersion: legacy.riskVersion,
+        killSwitch: legacy.killSwitch,
+        createdAt: legacy.createdAt,
+      },
+    });
+    await tx.session.deleteMany({ where: { userId: legacy.id } });
+    await tx.verificationToken.deleteMany({ where: { userId: legacy.id } });
+    await tx.watchlist.updateMany({ where: { userId: legacy.id }, data: { userId: newId } });
+    await tx.backtestRun.updateMany({ where: { userId: legacy.id }, data: { userId: newId } });
+    await tx.savedStrategy.updateMany({ where: { userId: legacy.id }, data: { userId: newId } });
+    await tx.order.updateMany({ where: { userId: legacy.id }, data: { userId: newId } });
+    await tx.fill.updateMany({ where: { userId: legacy.id }, data: { userId: newId } });
+    await tx.position.updateMany({ where: { userId: legacy.id }, data: { userId: newId } });
+    await tx.portfolioAccount.updateMany({ where: { userId: legacy.id }, data: { userId: newId } });
+    await tx.auditLog.updateMany({ where: { userId: legacy.id }, data: { userId: newId } });
+    await tx.alert.updateMany({ where: { userId: legacy.id }, data: { userId: newId } });
+    await tx.notification.updateMany({ where: { userId: legacy.id }, data: { userId: newId } });
+    await tx.riskSetting.updateMany({ where: { userId: legacy.id }, data: { userId: newId } });
+    await tx.brokerConnection.updateMany({ where: { userId: legacy.id }, data: { userId: newId } });
+    await tx.user.delete({ where: { id: legacy.id } });
+    return tx.user.update({
+      where: { id: newId },
+      data: { email, emailVerified: verified || legacy.emailVerified },
+    });
+  });
+}
+
+/**
+ * Mirrors a Supabase Auth user into the local User table (same id). A local
+ * row that already owns the email (pre-Supabase account) is re-keyed.
+ */
+export async function ensureLocalUser(authUser: AuthUser): Promise<LocalUser | null> {
+  const email = authUser.email?.trim().toLowerCase();
+  if (!email) return null;
+  const verified = !!authUser.email_confirmed_at;
+  const metaName = displayName(authUser);
+
+  const byId = await prisma.user.findUnique({ where: { id: authUser.id } });
+  if (byId) {
+    if (byId.deletedAt) return byId;
+    if (byId.email !== email || byId.emailVerified !== verified || (!byId.name && metaName)) {
+      return prisma.user.update({
+        where: { id: byId.id },
+        data: {
+          email,
+          emailVerified: verified,
+          ...(byId.name || !metaName ? {} : { name: metaName }),
+        },
+      });
+    }
+    return byId;
+  }
+
+  const byEmail = await prisma.user.findUnique({ where: { email } });
+  if (byEmail) {
+    if (byEmail.deletedAt) return byEmail;
+    const moved = await rekeyLegacyUser(byEmail, authUser.id, verified, metaName);
+    await ensureUserDefaults(moved.id);
+    return moved;
+  }
+
+  const created = await prisma.user.create({
     data: {
-      userId,
-      tokenHash: hashToken(token),
-      expiresAt: addDays(new Date(), SESSION_DAYS),
-      ip: meta.ip ?? "",
-      userAgent: (meta.userAgent ?? "").slice(0, 200),
+      id: authUser.id,
+      email,
+      passwordHash: "",
+      name: metaName,
+      emailVerified: verified,
     },
   });
-  const jar = await cookies();
-  const secure = getEnv().APP_URL.startsWith("https");
-  jar.set(SESSION_COOKIE, token, {
-    httpOnly: true,
-    sameSite: "lax",
-    secure,
-    path: "/",
-    maxAge: SESSION_DAYS * 24 * 3600,
-  });
-  // CSRF double-submit token: readable by JS, must be echoed in a header on
-  // every mutating request.
-  jar.set(CSRF_COOKIE, randomToken(16), {
-    httpOnly: false,
-    sameSite: "lax",
-    secure,
-    path: "/",
-    maxAge: SESSION_DAYS * 24 * 3600,
-  });
-  return token;
+  await ensureUserDefaults(created.id);
+  return created;
+}
+
+/** Returns the Supabase Auth user for the current request, if signed in. */
+export async function getSupabaseAuthUser(): Promise<AuthUser | null> {
+  const supabase = await createSupabaseServerClient();
+  const { data, error } = await supabase.auth.getUser();
+  if (error || !data.user) return null;
+  return data.user;
 }
 
 export async function getSessionUser(): Promise<SessionUser | null> {
-  const jar = await cookies();
-  const token = jar.get(SESSION_COOKIE)?.value;
-  if (!token) return null;
-  const session = await prisma.session.findUnique({
-    where: { tokenHash: hashToken(token) },
-    include: { user: true },
-  });
-  if (!session) return null;
-  if (session.expiresAt < new Date()) {
-    await prisma.session.delete({ where: { id: session.id } }).catch(() => {});
-    return null;
-  }
-  const u: User = session.user;
-  if (u.deletedAt) return null;
+  const authUser = await getSupabaseAuthUser();
+  if (!authUser) return null;
+  const local = await ensureLocalUser(authUser);
+  if (!local || local.deletedAt) return null;
   return {
-    id: u.id,
-    email: u.email,
-    name: u.name,
-    emailVerified: u.emailVerified,
-    riskAcknowledgedAt: u.riskAcknowledgedAt,
-    killSwitch: u.killSwitch,
+    id: local.id,
+    email: local.email,
+    name: local.name,
+    emailVerified: local.emailVerified,
+    riskAcknowledgedAt: local.riskAcknowledgedAt,
+    killSwitch: local.killSwitch,
   };
 }
 
 export async function destroySession(): Promise<void> {
-  const jar = await cookies();
-  const token = jar.get(SESSION_COOKIE)?.value;
-  if (token) {
-    await prisma.session
-      .delete({ where: { tokenHash: hashToken(token) } })
-      .catch(() => {});
-  }
-  jar.delete(SESSION_COOKIE);
-  jar.delete(CSRF_COOKIE);
+  const supabase = await createSupabaseServerClient();
+  await supabase.auth.signOut({ scope: "local" }).catch(() => undefined);
 }
 
-export async function destroyAllSessions(userId: string): Promise<void> {
-  await prisma.session.deleteMany({ where: { userId } });
+/**
+ * Migration path for accounts created before Supabase Auth: verifies the old
+ * bcrypt password and creates the matching Supabase Auth user (confirmed).
+ * Returns true when the caller can retry Supabase sign-in.
+ */
+export async function migrateLegacyAuthAccount(
+  email: string,
+  password: string
+): Promise<boolean> {
+  const admin = createSupabaseAdminClient();
+  if (!admin) return false;
+  const legacy = await prisma.user.findUnique({ where: { email } });
+  if (!legacy || legacy.deletedAt || !legacy.passwordHash.startsWith("$2")) return false;
+  const ok = await verifyPassword(password, legacy.passwordHash).catch(() => false);
+  if (!ok) return false;
+  const { error } = await admin.auth.admin.createUser({
+    email,
+    password,
+    email_confirm: true,
+    user_metadata: { name: legacy.name },
+  });
+  if (error) return false;
+  return true;
+}
+
+/**
+ * Ensures a local account with this email exists in Supabase Auth too, so
+ * password-reset emails work for pre-Supabase accounts. Existing Supabase
+ * users are left untouched (createUser error is ignored).
+ */
+export async function backfillSupabaseAccount(email: string, name: string): Promise<void> {
+  const admin = createSupabaseAdminClient();
+  if (!admin) return;
+  await admin.auth.admin
+    .createUser({
+      email,
+      password: `Tmp-${randomToken(24)}`,
+      email_confirm: true,
+      user_metadata: { name },
+    })
+    .catch(() => undefined);
 }

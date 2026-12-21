@@ -11,20 +11,18 @@ export default function ForgotPasswordPage() {
   const [email, setEmail] = useState("");
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
-  const [resetUrl, setResetUrl] = useState<string | null>(null);
   const [message, setMessage] = useState("");
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setBusy(true);
     try {
-      const res = await api<{ message: string; demo?: boolean; resetUrl?: string }>("/api/auth/forgot-password", {
+      const res = await api<{ message: string }>("/api/auth/forgot-password", {
         method: "POST",
         body: { email },
       });
       setSent(true);
       setMessage(res.message);
-      setResetUrl(res.resetUrl ?? null);
     } catch (err) {
       setMessage((err as Error).message);
     } finally {
@@ -42,14 +40,6 @@ export default function ForgotPasswordPage() {
         {sent ? (
           <div className="grid gap-3">
             <p className="text-sm text-muted-foreground">{message}</p>
-            {resetUrl && (
-              <>
-                <a href={resetUrl} className="break-all rounded-md bg-secondary p-3 text-sm text-primary underline">
-                  Open reset link (demo mode) →
-                </a>
-                <p className="text-xs text-muted-foreground">Demo mode: no real email is sent.</p>
-              </>
-            )}
             <Link href="/login" className="text-sm text-primary hover:underline">Back to sign in</Link>
           </div>
         ) : (
@@ -58,7 +48,7 @@ export default function ForgotPasswordPage() {
               <Label htmlFor="email">Email</Label>
               <Input id="email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
             </div>
-            <Button type="submit" disabled={busy}>{busy ? "Generating…" : "Generate reset link"}</Button>
+            <Button type="submit" disabled={busy}>{busy ? "Sending…" : "Send reset link"}</Button>
           </form>
         )}
       </CardContent>

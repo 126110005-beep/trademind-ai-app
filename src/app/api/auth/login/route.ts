@@ -1,9 +1,8 @@
 import { NextRequest } from "next/server";
-import { prisma } from "@/lib/prisma";
-import { verifyPassword } from "@/lib/auth/password";
-import { createSession } from "@/lib/auth/session";
+import { ensureLocalUser, migrateLegacyAuthAccount } from "@/lib/auth/session";
 import { loginSchema } from "@/lib/validation";
 import { audit } from "@/lib/audit";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
 import {
   ApiError,
   assertCsrf,
@@ -22,25 +21,47 @@ const POST = handler(async (req: NextRequest) => {
   const body = await parseBody(req, loginSchema);
   const ip = clientIp(req);
 
-  const user = await prisma.user.findUnique({ where: { email: body.email } });
-  const ok =
-    user && !user.deletedAt && (await verifyPassword(body.password, user.passwordHash));
-  if (!user || !ok) {
+  const supabase = await createSupabaseServerClient();
+  let attempt = await supabase.auth.signInWithPassword({
+    email: body.email,
+    password: body.password,
+  });
+
+  // Pre-Supabase accounts: verify the old password, create the Supabase Auth
+  // user, then sign in again. Their app data is moved on first sync below.
+  if (attempt.error || !attempt.data.user) {
+    if (await migrateLegacyAuthAccount(body.email, body.password)) {
+      attempt = await supabase.auth.signInWithPassword({
+        email: body.email,
+        password: body.password,
+      });
+    }
+  }
+
+  if (attempt.error || !attempt.data.user) {
     await audit({ category: "AUTH", action: "AUTH.LOGIN_FAILED", target: body.email.slice(0, 3) + "***", ip });
+    if (attempt.error?.message?.toLowerCase().includes("email not confirmed")) {
+      throw new ApiError(403, "EMAIL_UNVERIFIED", "Please verify your email first");
+    }
     throw new ApiError(401, "BAD_CREDENTIALS", "Incorrect email or password");
   }
 
-  await createSession(user.id, { ip, userAgent: req.headers.get("user-agent") ?? "" });
-  await audit({ userId: user.id, category: "AUTH", action: "AUTH.LOGIN", ip });
+  const local = await ensureLocalUser(attempt.data.user);
+  if (!local || local.deletedAt) {
+    await supabase.auth.signOut({ scope: "local" });
+    throw new ApiError(403, "ACCOUNT_DELETED", "This account has been deleted");
+  }
+
+  await audit({ userId: local.id, category: "AUTH", action: "AUTH.LOGIN", ip });
 
   return jsonOk({
     ok: true,
     user: {
-      id: user.id,
-      email: user.email,
-      name: user.name,
-      emailVerified: user.emailVerified,
-      riskAcknowledged: !!user.riskAcknowledgedAt,
+      id: local.id,
+      email: local.email,
+      name: local.name,
+      emailVerified: local.emailVerified,
+      riskAcknowledged: !!local.riskAcknowledgedAt,
     },
   });
 });

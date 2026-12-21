@@ -49,7 +49,7 @@ export default function SettingsPage() {
   const changePassword = useMutation({
     mutationFn: () => api("/api/settings/password", { method: "POST", body: { currentPassword, newPassword } }),
     onSuccess: () => {
-      toast.success("Password changed — other sessions signed out");
+      toast.success("Password changed");
       setCurrentPassword("");
       setNewPassword("");
     },

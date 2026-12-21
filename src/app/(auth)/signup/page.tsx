@@ -31,15 +31,18 @@ export default function SignupPage() {
     setBusy(true);
     setError(null);
     try {
-      const res = await api<{ demo: boolean; verifyUrl?: string }>("/api/auth/signup", {
+      const res = await api<{ needsVerification?: boolean; demo?: boolean; verifyUrl?: string }>("/api/auth/signup", {
         method: "POST",
         body: { name, email, password, acceptRisk },
       });
       if (res.demo && res.verifyUrl) {
         setVerifyUrl(res.verifyUrl);
-      } else {
+      } else if (res.needsVerification) {
         toast.success("Account created — check your email to verify");
         router.push("/verify-email?pending=1");
+      } else {
+        toast.success("Account created");
+        router.push("/onboarding");
       }
       router.refresh();
     } catch (err) {

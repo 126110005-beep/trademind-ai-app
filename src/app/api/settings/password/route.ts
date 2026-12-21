@@ -1,9 +1,7 @@
 import { NextRequest } from "next/server";
-import { prisma } from "@/lib/prisma";
-import { hashPassword, verifyPassword } from "@/lib/auth/password";
 import { changePasswordSchema } from "@/lib/validation";
-import { destroyAllSessions, createSession } from "@/lib/auth/session";
 import { audit } from "@/lib/audit";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { ApiError, assertCsrf, clientIp, handler, jsonOk, parseBody, requireUser } from "@/lib/http";
 
 export const runtime = "nodejs";
@@ -13,19 +11,24 @@ const POST = handler(async (req: NextRequest) => {
   await assertCsrf(req);
   const sessionUser = await requireUser();
   const body = await parseBody(req, changePasswordSchema);
-  const user = await prisma.user.findUnique({ where: { id: sessionUser.id } });
-  if (!user) throw new ApiError(401, "UNAUTHENTICATED", "Please sign in");
-  const ok = await verifyPassword(body.currentPassword, user.passwordHash);
-  if (!ok) throw new ApiError(422, "BAD_PASSWORD", "Current password is incorrect");
+  const supabase = await createSupabaseServerClient();
 
-  await prisma.user.update({
-    where: { id: user.id },
-    data: { passwordHash: await hashPassword(body.newPassword) },
+  // Re-authenticate with the current password before changing it.
+  const { error: reauthError } = await supabase.auth.signInWithPassword({
+    email: sessionUser.email,
+    password: body.currentPassword,
   });
-  // Rotate sessions: old cookies become invalid.
-  await destroyAllSessions(user.id);
-  await createSession(user.id, { ip: clientIp(req), userAgent: req.headers.get("user-agent") ?? "" });
-  await audit({ userId: user.id, category: "ACCOUNT", action: "ACCOUNT.PASSWORD_CHANGED" });
+  if (reauthError) throw new ApiError(422, "BAD_PASSWORD", "Current password is incorrect");
+
+  const { error } = await supabase.auth.updateUser({ password: body.newPassword });
+  if (error) throw new ApiError(422, "PASSWORD_UPDATE_FAILED", error.message || "Could not update password");
+
+  await audit({
+    userId: sessionUser.id,
+    category: "ACCOUNT",
+    action: "ACCOUNT.PASSWORD_CHANGED",
+    ip: clientIp(req),
+  });
   return jsonOk({ ok: true });
 });
 

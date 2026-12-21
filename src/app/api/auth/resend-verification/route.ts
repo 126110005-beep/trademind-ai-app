@@ -1,10 +1,7 @@
 import { NextRequest } from "next/server";
-import { prisma } from "@/lib/prisma";
-import { hashToken, randomToken } from "@/lib/crypto";
-import { getSessionUser } from "@/lib/auth/session";
-import { sendEmail, verificationEmail } from "@/lib/mail";
 import { getEnv } from "@/lib/env";
-import { assertCsrf, enforceRateLimit, handler, jsonOk, requireUser } from "@/lib/http";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
+import { ApiError, assertCsrf, enforceRateLimit, handler, jsonOk, requireUser } from "@/lib/http";
 
 export const runtime = "nodejs";
 
@@ -13,22 +10,16 @@ const POST = handler(async (req: NextRequest) => {
   await assertCsrf(req);
   const user = await requireUser({ requireVerified: false });
 
-  // Invalidate previous un-used verify tokens.
-  await prisma.verificationToken.deleteMany({
-    where: { userId: user.id, purpose: "EMAIL_VERIFY", usedAt: null },
+  const supabase = await createSupabaseServerClient();
+  const { error } = await supabase.auth.resend({
+    type: "signup",
+    email: user.email,
+    options: { emailRedirectTo: `${getEnv().APP_URL}/auth/callback?next=/onboarding` },
   });
-  const token = randomToken(24);
-  await prisma.verificationToken.create({
-    data: {
-      userId: user.id,
-      tokenHash: hashToken(token),
-      purpose: "EMAIL_VERIFY",
-      expiresAt: new Date(Date.now() + 24 * 3600_000),
-    },
-  });
-  const link = `${getEnv().APP_URL}/verify-email?token=${token}`;
-  const mail = await sendEmail(user.email, "Verify your TradeMind AI account", verificationEmail(user.name, link));
-  return jsonOk({ ok: true, demo: !mail.delivered, verifyUrl: mail.delivered ? undefined : link });
+  if (error && !/already confirmed/i.test(error.message)) {
+    throw new ApiError(429, "RESEND_FAILED", error.message || "Could not send verification email");
+  }
+  return jsonOk({ ok: true, demo: false });
 });
 
 export { POST };

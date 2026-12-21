@@ -33,11 +33,8 @@ export const loginSchema = z.object({
 export const forgotPasswordSchema = z.object({ email: emailSchema });
 
 export const resetPasswordSchema = z.object({
-  token: z.string().min(10),
   password: passwordSchema,
 });
-
-export const verifyEmailSchema = z.object({ token: z.string().min(10) });
 
 export const riskAckSchema = z.object({
   version: z.string().min(1),

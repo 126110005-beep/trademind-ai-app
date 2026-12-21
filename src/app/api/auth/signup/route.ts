@@ -1,13 +1,10 @@
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { hashToken, randomToken } from "@/lib/crypto";
-import { hashPassword } from "@/lib/auth/password";
-import { createSession } from "@/lib/auth/session";
+import { ensureLocalUser } from "@/lib/auth/session";
 import { signupSchema } from "@/lib/validation";
 import { audit } from "@/lib/audit";
-import { sendEmail, verificationEmail } from "@/lib/mail";
 import { getEnv } from "@/lib/env";
-import { ensureUserDefaults } from "@/lib/orders/service";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
 import {
   ApiError,
   assertCsrf,
@@ -26,44 +23,51 @@ const POST = handler(async (req: NextRequest) => {
   const body = await parseBody(req, signupSchema);
   const env = getEnv();
 
+  // Legacy local accounts (not yet migrated) must not be claimed by a new
+  // Supabase signup: they migrate on sign-in or via password reset instead.
   const existing = await prisma.user.findUnique({ where: { email: body.email } });
-  if (existing) {
+  if (existing && !existing.deletedAt && existing.passwordHash) {
     throw new ApiError(409, "EMAIL_EXISTS", "An account with this email already exists. Try signing in.");
   }
 
-  const user = await prisma.user.create({
-    data: {
-      email: body.email,
-      passwordHash: await hashPassword(body.password),
-      name: body.name,
+  const supabase = await createSupabaseServerClient();
+  const { data, error } = await supabase.auth.signUp({
+    email: body.email,
+    password: body.password,
+    options: {
+      data: { name: body.name },
+      emailRedirectTo: `${env.APP_URL}/auth/callback?next=/onboarding`,
     },
   });
+  if (error) {
+    throw new ApiError(400, "SIGNUP_FAILED", error.message || "Could not create account");
+  }
+  if (!data.user) {
+    throw new ApiError(500, "SIGNUP_FAILED", "Could not create account");
+  }
+  // Supabase returns an empty identities array when the email already exists.
+  if (data.user.identities && data.user.identities.length === 0) {
+    throw new ApiError(409, "EMAIL_EXISTS", "An account with this email already exists. Try signing in.");
+  }
 
-  await ensureUserDefaults(user.id);
+  const local = await ensureLocalUser(data.user);
+  if (!local || local.deletedAt) {
+    throw new ApiError(409, "EMAIL_EXISTS", "An account with this email already exists. Try signing in.");
+  }
 
-  const token = randomToken(24);
-  await prisma.verificationToken.create({
-    data: {
-      userId: user.id,
-      tokenHash: hashToken(token),
-      purpose: "EMAIL_VERIFY",
-      expiresAt: new Date(Date.now() + 24 * 3600_000),
-    },
-  });
-  const link = `${env.APP_URL}/verify-email?token=${token}`;
-  const mail = await sendEmail(user.email, "Verify your TradeMind AI account", verificationEmail(user.name, link));
-  await audit({ userId: user.id, category: "AUTH", action: "AUTH.SIGNUP", detail: { channel: mail.channel }, ip: clientIp(req) });
-
-  await createSession(user.id, {
+  await audit({
+    userId: local.id,
+    category: "AUTH",
+    action: "AUTH.SIGNUP",
+    detail: { channel: "supabase" },
     ip: clientIp(req),
-    userAgent: req.headers.get("user-agent") ?? "",
   });
 
   return jsonOk({
     ok: true,
-    user: { id: user.id, email: user.email, name: user.name, emailVerified: false },
-    demo: !mail.delivered,
-    verifyUrl: mail.delivered ? undefined : link,
+    user: { id: local.id, email: local.email, name: local.name, emailVerified: local.emailVerified },
+    needsVerification: !data.session,
+    demo: false,
   });
 });
 

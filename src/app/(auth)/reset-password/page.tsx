@@ -1,17 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
-import { Suspense, useState } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { api } from "@/lib/client/api";
 
-function ResetInner() {
-  const params = useSearchParams();
-  const [token, setToken] = useState(params.get("token") ?? "");
+export default function ResetPasswordPage() {
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
@@ -22,7 +19,7 @@ function ResetInner() {
     setBusy(true);
     setError(null);
     try {
-      await api("/api/auth/reset-password", { method: "POST", body: { token, password } });
+      await api("/api/auth/reset-password", { method: "POST", body: { password } });
       setDone(true);
       toast.success("Password updated — sign in with your new password");
     } catch (err) {
@@ -36,7 +33,7 @@ function ResetInner() {
     <Card>
       <CardHeader>
         <CardTitle>Choose a new password</CardTitle>
-        <CardDescription>All other sessions will be signed out for security.</CardDescription>
+        <CardDescription>Open the reset link from your email to reach this page.</CardDescription>
       </CardHeader>
       <CardContent>
         {done ? (
@@ -47,26 +44,30 @@ function ResetInner() {
         ) : (
           <form onSubmit={submit} className="grid gap-4">
             <div className="grid gap-1.5">
-              <Label htmlFor="token">Reset token</Label>
-              <Input id="token" required value={token} onChange={(e) => setToken(e.target.value)} />
-            </div>
-            <div className="grid gap-1.5">
               <Label htmlFor="password">New password</Label>
-              <Input id="password" type="password" required value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" />
+              <Input
+                id="password"
+                type="password"
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                autoComplete="new-password"
+                aria-describedby="pw-hint"
+              />
+              <p id="pw-hint" className="text-xs text-muted-foreground">
+                At least 10 characters with upper, lower and a digit.
+              </p>
             </div>
             {error && <p className="text-sm text-danger" role="alert">{error}</p>}
             <Button type="submit" disabled={busy}>{busy ? "Updating…" : "Update password"}</Button>
+            {error && (
+              <Link href="/forgot-password" className="text-center text-sm text-primary hover:underline">
+                Request a new reset link
+              </Link>
+            )}
           </form>
         )}
       </CardContent>
     </Card>
-  );
-}
-
-export default function ResetPasswordPage() {
-  return (
-    <Suspense>
-      <ResetInner />
-    </Suspense>
   );
 }
