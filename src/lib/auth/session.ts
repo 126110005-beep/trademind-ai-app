@@ -27,6 +27,10 @@ function displayName(authUser: AuthUser): string {
 /**
  * Moves a pre-Supabase local account (and all its rows) to the Supabase Auth
  * user id, so existing app data stays attached after the upgrade.
+ *
+ * Uses a batch transaction (single round-trip) instead of an interactive
+ * callback transaction: Supabase's transaction pooler can drop interactive
+ * transactions with "Transaction not found".
  */
 async function rekeyLegacyUser(
   legacy: LocalUser,
@@ -35,8 +39,8 @@ async function rekeyLegacyUser(
   metaName: string
 ): Promise<LocalUser> {
   const email = legacy.email.toLowerCase();
-  return prisma.$transaction(async (tx) => {
-    await tx.user.create({
+  const ops = [
+    prisma.user.create({
       data: {
         id: newId,
         email: `migrating-${newId}@pending.local`,
@@ -48,27 +52,29 @@ async function rekeyLegacyUser(
         killSwitch: legacy.killSwitch,
         createdAt: legacy.createdAt,
       },
-    });
-    await tx.session.deleteMany({ where: { userId: legacy.id } });
-    await tx.verificationToken.deleteMany({ where: { userId: legacy.id } });
-    await tx.watchlist.updateMany({ where: { userId: legacy.id }, data: { userId: newId } });
-    await tx.backtestRun.updateMany({ where: { userId: legacy.id }, data: { userId: newId } });
-    await tx.savedStrategy.updateMany({ where: { userId: legacy.id }, data: { userId: newId } });
-    await tx.order.updateMany({ where: { userId: legacy.id }, data: { userId: newId } });
-    await tx.fill.updateMany({ where: { userId: legacy.id }, data: { userId: newId } });
-    await tx.position.updateMany({ where: { userId: legacy.id }, data: { userId: newId } });
-    await tx.portfolioAccount.updateMany({ where: { userId: legacy.id }, data: { userId: newId } });
-    await tx.auditLog.updateMany({ where: { userId: legacy.id }, data: { userId: newId } });
-    await tx.alert.updateMany({ where: { userId: legacy.id }, data: { userId: newId } });
-    await tx.notification.updateMany({ where: { userId: legacy.id }, data: { userId: newId } });
-    await tx.riskSetting.updateMany({ where: { userId: legacy.id }, data: { userId: newId } });
-    await tx.brokerConnection.updateMany({ where: { userId: legacy.id }, data: { userId: newId } });
-    await tx.user.delete({ where: { id: legacy.id } });
-    return tx.user.update({
+    }),
+    prisma.session.deleteMany({ where: { userId: legacy.id } }),
+    prisma.verificationToken.deleteMany({ where: { userId: legacy.id } }),
+    prisma.watchlist.updateMany({ where: { userId: legacy.id }, data: { userId: newId } }),
+    prisma.backtestRun.updateMany({ where: { userId: legacy.id }, data: { userId: newId } }),
+    prisma.savedStrategy.updateMany({ where: { userId: legacy.id }, data: { userId: newId } }),
+    prisma.order.updateMany({ where: { userId: legacy.id }, data: { userId: newId } }),
+    prisma.fill.updateMany({ where: { userId: legacy.id }, data: { userId: newId } }),
+    prisma.position.updateMany({ where: { userId: legacy.id }, data: { userId: newId } }),
+    prisma.portfolioAccount.updateMany({ where: { userId: legacy.id }, data: { userId: newId } }),
+    prisma.auditLog.updateMany({ where: { userId: legacy.id }, data: { userId: newId } }),
+    prisma.alert.updateMany({ where: { userId: legacy.id }, data: { userId: newId } }),
+    prisma.notification.updateMany({ where: { userId: legacy.id }, data: { userId: newId } }),
+    prisma.riskSetting.updateMany({ where: { userId: legacy.id }, data: { userId: newId } }),
+    prisma.brokerConnection.updateMany({ where: { userId: legacy.id }, data: { userId: newId } }),
+    prisma.user.delete({ where: { id: legacy.id } }),
+    prisma.user.update({
       where: { id: newId },
       data: { email, emailVerified: verified || legacy.emailVerified },
-    });
-  });
+    }),
+  ];
+  const results = await prisma.$transaction(ops);
+  return results[results.length - 1] as LocalUser;
 }
 
 /**

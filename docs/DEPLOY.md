@@ -15,6 +15,8 @@ for the database) and **B) the demo→real upgrade path** (Upstox data + live-tr
 2. Settings → Database → Connection string → **URI** (use the pooled `:6543` connection for
    serverless). It looks like:
    `postgresql://postgres.<ref>:<password>@aws-0-<region>.pooler.supabase.com:6543/postgres`
+   The app automatically adds `pgbouncer=true&connection_limit=1` for Supabase pooler URLs
+   on port 6543 (required for Prisma through the transaction pooler).
 3. In `prisma/schema.prisma` switch the datasource provider:
    ```prisma
    datasource db {
