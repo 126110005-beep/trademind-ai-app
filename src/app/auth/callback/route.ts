@@ -17,7 +17,17 @@ export async function GET(req: NextRequest) {
   const tokenHash = url.searchParams.get("token_hash");
   const type = url.searchParams.get("type");
   const rawNext = url.searchParams.get("next") ?? "";
-  const next = rawNext.startsWith("/") && !rawNext.startsWith("//") ? rawNext : "/onboarding";
+  // Same-origin paths only. The origin check catches tricks like "/\evil.example",
+  // which the URL parser resolves to a different host even though it starts
+  // with a single slash.
+  let next = "/onboarding";
+  if (rawNext.startsWith("/") && !rawNext.startsWith("//") && !rawNext.includes("\\")) {
+    try {
+      if (new URL(rawNext, url.origin).origin === url.origin) next = rawNext;
+    } catch {
+      // malformed — keep the default
+    }
+  }
 
   const supabase = await createSupabaseServerClient();
   if (code) {
