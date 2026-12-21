@@ -7,6 +7,7 @@ import { placeOrder } from "@/lib/orders/service";
 import { notifyUser } from "@/lib/notify";
 import { buildCustomStrategy, type CustomRules } from "@/lib/engine/custom";
 import { defaultParams, getStrategy } from "@/lib/engine/strategies";
+import { istDateString } from "@/lib/ist";
 import type { StrategyDef } from "@/lib/engine/types";
 import type { SessionUser } from "@/lib/auth/session";
 
@@ -107,7 +108,7 @@ export function serializeSavedStrategy(s: {
 
 /** Last completed IST trading date (bars with this date or later are not final yet). */
 export function istToday(now = new Date()): string {
-  return new Date(now.getTime() + 330 * 60000).toISOString().slice(0, 10);
+  return istDateString(now);
 }
 
 export function sessionUserFromRow(u: User): SessionUser {

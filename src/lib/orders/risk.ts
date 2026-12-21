@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { isLiveTradingEnabled } from "@/lib/env";
+import { istDateString } from "@/lib/ist";
 import { readDailyCounter } from "@/lib/rate-limit";
 import type { SessionUser } from "@/lib/auth/session";
 
@@ -73,8 +74,8 @@ export async function runRiskChecks(input: RiskCheckInput): Promise<RiskCheckRes
   });
 
   // 5. Daily loss limit: realised P&L booked today (from fills) minus today's charges.
-  const dayStart = new Date();
-  dayStart.setHours(0, 0, 0, 0);
+  // Day boundary is IST midnight — the trading calendar's timezone — not the host's.
+  const dayStart = new Date(`${istDateString()}T00:00:00+05:30`);
   const dayFills = await prisma.fill.findMany({
     where: { userId: input.userId, at: { gte: dayStart } },
     select: { realizedPnl: true, charges: true },

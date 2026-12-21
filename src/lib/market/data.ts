@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { getEnv } from "@/lib/env";
+import { istShifted } from "@/lib/ist";
 import type { Candle } from "@/lib/engine/types";
 import { DEMO_INSTRUMENTS, demoInstrumentBySymbol, generateDemoCandles } from "./demo-data";
 import { demoInstrumentsInfo } from "./demo-data";
@@ -59,7 +60,7 @@ export function marketDataSourceText(): string {
  * weekday is expected; after that, today is expected.
  */
 function lastExpectedTradingDate(now = new Date()): string {
-  const ist = new Date(now.getTime() + (330 + now.getTimezoneOffset()) * 60000);
+  const ist = istShifted(now);
   const d = new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate()));
   const mins = ist.getUTCHours() * 60 + ist.getUTCMinutes();
   const dow = d.getUTCDay();
@@ -164,9 +165,13 @@ export function countMissingTradingDays(candles: Candle[]): number {
     if (dow !== 0 && dow !== 6) weekdays++;
     cur.setUTCDate(cur.getUTCDate() + 1);
   }
-  // Indian exchanges close ~14-15 days/year for holidays; more than that
-  // counts as a data gap worth surfacing.
-  const holidays = 15;
+  // Indian exchanges close ~14-15 days/year for holidays; the allowance scales
+  // with the range so a 5-year series of clean data is not flagged as gappy.
+  const spanYears = Math.max(
+    (last.getTime() - first.getTime()) / 86400000 / 365.25,
+    1 / 365.25
+  );
+  const holidays = Math.ceil(15 * spanYears);
   return Math.max(0, weekdays - candles.length - holidays);
 }
 
@@ -271,7 +276,7 @@ export type MarketStatus = {
 
 /** NSE regular session: 09:15–15:30 IST, Mon–Fri. */
 export function getMarketStatus(now = new Date()): MarketStatus {
-  const ist = new Date(now.getTime() + (330 + now.getTimezoneOffset()) * 60000);
+  const ist = istShifted(now);
   const dow = ist.getUTCDay();
   const minutes = ist.getUTCHours() * 60 + ist.getUTCMinutes();
   const day = ist.toISOString().slice(0, 10);

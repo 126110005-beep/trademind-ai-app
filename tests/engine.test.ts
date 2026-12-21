@@ -7,6 +7,7 @@ import { runBacktest } from "@/lib/engine/backtest";
 import { buildCustomStrategy, type CustomRules } from "@/lib/engine/custom";
 import { assertTransition, isTerminal, canCancel, IllegalTransitionError } from "@/lib/orders/state-machine";
 import { generateDemoCandles, DEMO_INSTRUMENTS } from "@/lib/market/demo-data";
+import { countMissingTradingDays } from "@/lib/market/data";
 
 const cfg = (over: Partial<FeeConfig> = {}): FeeConfig => ({
   ...DEFAULT_FEE_CONFIG,
@@ -249,6 +250,92 @@ describe("metrics", () => {
     expect(m.winRatePct).toBeCloseTo(50);
     expect(m.exposurePct).toBeCloseTo(50);
     expect(m.totalReturnPct).toBeCloseTo(-10);
+  });
+
+  it("benchmark max drawdown comes from the benchmark series, not the strategy curve", () => {
+    const curve = [
+      { ts: "2024-01-01", equity: 100, drawdownPct: 0, benchmark: 100, exposure: 0 },
+      { ts: "2024-01-02", equity: 100, drawdownPct: 0, benchmark: 80, exposure: 0 },
+      { ts: "2024-01-03", equity: 100, drawdownPct: 0, benchmark: 50, exposure: 0 },
+      { ts: "2024-01-04", equity: 100, drawdownPct: 0, benchmark: 60, exposure: 0 },
+    ];
+    const m = computeMetrics(curve, [], 100, 0, curve);
+    expect(m.maxDrawdownPct).toBeCloseTo(0);
+    expect(m.benchmarkMaxDdPct).toBeCloseTo(50);
+  });
+});
+
+describe("executor honours signal side", () => {
+  it("never opens a long from a SELL signal when the first entry was unaffordable", () => {
+    const path: Candle[] = [];
+    const start = Date.UTC(2020, 0, 1);
+    for (let i = 0; i < 400; i++) {
+      let c = 10000;
+      if (i >= 120 && i < 150) c = 10000 + (600 * (i - 120)) / 30;
+      else if (i >= 150 && i < 220) c = 10600 - (1200 * (i - 150)) / 70;
+      else if (i >= 220 && i < 300) c = 9400 + (1400 * (i - 220)) / 80;
+      else if (i >= 300) c = 10800;
+      path.push({
+        ts: new Date(start + i * 86400000).toISOString().slice(0, 10),
+        open: c,
+        high: c * 1.001,
+        low: c * 0.999,
+        close: c,
+        volume: 1e6,
+      });
+    }
+    const result = runBacktest({
+      strategyId: "custom",
+      symbol: "TEST",
+      label: "side test",
+      candles: path,
+      params: {},
+      config: cfg({ initialCapital: 10000, sensitivity: { enabled: false, steps: 3 } }),
+      customRules: {
+        entry: [{ left: { kind: "PRICE" }, op: "CROSSES_ABOVE", right: { kind: "CONST", value: 10500 } }],
+        exit: [{ left: { kind: "PRICE" }, op: "CROSSES_BELOW", right: { kind: "CONST", value: 9500 } }],
+        stopLossPct: 0,
+        targetPct: 0,
+        trailingStopPct: 0,
+        maxHoldingDays: 0,
+      },
+      dataInfo: { source: "SYNTHETIC", missingBars: 0 },
+    });
+    // ₹10,000 capital can never afford one share above ₹10,500, so no trade
+    // should exist. The executor used to invert this: the first BUY was
+    // skipped, then the SELL "exit" opened a long.
+    expect(result.trades).toHaveLength(0);
+  });
+});
+
+describe("data gap detector", () => {
+  it("allows per-year NSE holidays instead of one allowance per series", () => {
+    // 5-year span with ~68 weekday holidays removed — clean real-market data.
+    const days: Candle[] = [];
+    const start = Date.UTC(2021, 11, 20);
+    let weekdayIndex = 0;
+    for (let i = 0; i < 1826; i++) {
+      const d = new Date(start + i * 86400000);
+      const dow = d.getUTCDay();
+      if (dow === 0 || dow === 6) continue;
+      weekdayIndex++;
+      if (weekdayIndex % 19 === 0) continue; // ~68 "holidays"
+      days.push({ ts: d.toISOString().slice(0, 10), open: 1, high: 1, low: 1, close: 1, volume: 1 });
+    }
+    expect(countMissingTradingDays(days)).toBe(0);
+  });
+
+  it("still flags genuine gaps", () => {
+    const days: Candle[] = [];
+    const start = Date.UTC(2025, 0, 1);
+    for (let i = 0; i < 365; i++) {
+      const d = new Date(start + i * 86400000);
+      const dow = d.getUTCDay();
+      if (dow === 0 || dow === 6) continue;
+      if (i > 100 && i < 210) continue; // a real ~110-day data hole
+      days.push({ ts: d.toISOString().slice(0, 10), open: 1, high: 1, low: 1, close: 1, volume: 1 });
+    }
+    expect(countMissingTradingDays(days)).toBeGreaterThan(30);
   });
 });
 
