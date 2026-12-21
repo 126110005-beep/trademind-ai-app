@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { orderSchema } from "@/lib/validation";
-import { placeOrder } from "@/lib/orders/service";
+import { placeOrder, reconcileStuckOrders } from "@/lib/orders/service";
 import { audit } from "@/lib/audit";
 import { isLiveTradingEnabled } from "@/lib/env";
 import { ApiError, assertCsrf, clientIp, enforceRateLimit, handler, jsonOk, parseBody, requireUser } from "@/lib/http";
@@ -27,6 +27,15 @@ const POST = handler(async (req: NextRequest) => {
   const mode = body.mode === "LIVE" && isLiveTradingEnabled() ? "LIVE" : "PAPER";
   if (mode === "LIVE" && body.orderType !== "LIMIT") {
     throw new ApiError(422, "LIVE_LIMIT_ONLY", "Live orders must be LIMIT orders");
+  }
+  if (body.mode === "LIVE" && mode === "PAPER") {
+    // Audited so a silent paper execution can never hide a LIVE request.
+    await audit({
+      userId: user.id,
+      category: "ORDER",
+      action: "ORDER.LIVE_DOWNGRADED",
+      detail: { reason: "live_trading_disabled", symbol: body.symbol },
+    });
   }
 
   const order = await placeOrder(
@@ -67,6 +76,8 @@ const POST = handler(async (req: NextRequest) => {
 
 const GET = handler(async (req: NextRequest) => {
   const user = await requireUser();
+  // Resolve stuck transient orders before listing (best-effort).
+  await reconcileStuckOrders(user.id).catch(() => undefined);
   const status = req.nextUrl.searchParams.get("status");
   const orders = await prisma.order.findMany({
     where: { userId: user.id, ...(status ? { status: status as never } : {}) },

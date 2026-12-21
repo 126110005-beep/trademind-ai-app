@@ -9,7 +9,7 @@ import { getBrokerAdapter } from "@/lib/market/upstox";
 import { assertTransition, canCancel, isTerminal, IllegalTransitionError } from "./state-machine";
 import { runRiskChecks } from "./risk";
 import type { Order, OrderMode, OrderSide, OrderType, ProductType } from "@prisma/client";
-import type { BrokerAdapter, Quote } from "@/lib/market/types";
+import type { BrokerAdapter, PlaceOrderResult, Quote, RemoteOrder } from "@/lib/market/types";
 import type { SessionUser } from "@/lib/auth/session";
 
 export class OrderError extends Error {
@@ -80,13 +80,35 @@ export async function placeOrder(
   }
   const estimatedValue = refPrice * input.quantity;
 
-  // Cash / exposure snapshot for risk checks.
-  const account = await prisma.portfolioAccount.findUnique({ where: { userId: user.id } });
-  const positions = await prisma.position.findMany({ where: { userId: user.id } });
-  const grossExposureNow = positions.reduce((a, p) => a + Math.max(0, p.quantity) * p.avgPrice, 0);
-  const availableQty = positions
-    .filter((p) => p.symbol === input.symbol)
-    .reduce((a, p) => a + Math.max(0, p.quantity), 0);
+  // Cash / exposure snapshot for risk checks. Resting (non-terminal) orders
+  // RESERVE cash, exposure and holdings — otherwise several open limit orders
+  // each pass on their own and overfill together once they fill.
+  const [account, positions, resting] = await Promise.all([
+    prisma.portfolioAccount.findUnique({ where: { userId: user.id } }),
+    prisma.position.findMany({ where: { userId: user.id } }),
+    prisma.order.findMany({
+      where: {
+        userId: user.id,
+        status: { in: ["PENDING_SUBMIT", "SUBMITTED", "ACCEPTED", "PARTIALLY_FILLED"] },
+      },
+      select: { side: true, symbol: true, quantity: true, filledQty: true, estimatedValue: true },
+    }),
+  ]);
+  const restingBuyValue = resting
+    .filter((o) => o.side === "BUY")
+    .reduce((a, o) => a + o.estimatedValue, 0);
+  const restingSellQty = resting
+    .filter((o) => o.side === "SELL" && o.symbol === input.symbol)
+    .reduce((a, o) => a + Math.max(0, o.quantity - o.filledQty), 0);
+  const grossExposureNow =
+    positions.reduce((a, p) => a + Math.max(0, p.quantity) * p.avgPrice, 0) + restingBuyValue;
+  const availableQty = Math.max(
+    0,
+    positions
+      .filter((p) => p.symbol === input.symbol)
+      .reduce((a, p) => a + Math.max(0, p.quantity), 0) - restingSellQty
+  );
+  const availableCash = Math.max(0, (account?.cash ?? 0) - restingBuyValue);
 
   const risk = await runRiskChecks({
     userId: user.id,
@@ -99,7 +121,7 @@ export async function placeOrder(
     limitPrice: input.limitPrice,
     refPrice,
     grossExposureNow,
-    availableCash: account?.cash ?? 0,
+    availableCash,
     availableQty,
   });
 
@@ -162,8 +184,12 @@ export async function placeOrder(
   await prisma.order.update({ where: { id: order.id }, data: { status: "SUBMITTED", submittedAt: new Date() } });
   await audit({ userId: user.id, category: "ORDER", action: "ORDER.SUBMITTED", target: order.id, detail: { mode: input.mode }, ip });
 
+  // ---- Broker round-trip. A transport error means the outcome is UNKNOWN:
+  // stay in SUBMITTED (non-terminal) so the reconciler can resolve the truth
+  // before any retry path exists.
+  let result: PlaceOrderResult;
   try {
-    const result = await adapter.placeOrder({
+    result = await adapter.placeOrder({
       symbol: input.symbol,
       side: input.side,
       quantity: input.quantity,
@@ -171,51 +197,54 @@ export async function placeOrder(
       product: input.product,
       limitPrice: input.limitPrice,
     });
-
-    if (!result.brokerOrderId) {
-      assertTransition("SUBMITTED", "REJECTED");
-      order = await prisma.order.update({
-        where: { id: order.id },
-        data: { status: "REJECTED", brokerMessage: result.message, finalAt: new Date() },
-      });
-      await audit({ userId: user.id, category: "ORDER", action: "ORDER.REJECTED", target: order.id, detail: { message: result.message }, ip });
-      throw new OrderError(422, "BROKER_REJECTED", result.message);
-    }
-
-    if (result.status === "COMPLETE" && result.filled) {
-      const fillPrice = result.avgFillPrice ?? refPrice;
-      const charges = computeCharges(fillPrice, input.quantity, input.side, {
-        ...getPaperFeeConfig(),
-        product: input.product,
-      });
-      order = await applyFill(order.id, user.id, fillPrice, input.quantity, charges.total, result.brokerOrderId, result.message);
-    } else {
-      assertTransition("SUBMITTED", "ACCEPTED");
-      order = await prisma.order.update({
-        where: { id: order.id },
-        data: {
-          status: "ACCEPTED",
-          brokerOrderId: result.brokerOrderId,
-          brokerMessage: result.message,
-        },
-      });
-      await audit({ userId: user.id, category: "ORDER", action: "ORDER.ACCEPTED", target: order.id, detail: { message: result.message, mode: input.mode }, ip });
-    }
   } catch (e) {
     if (e instanceof OrderError || e instanceof IllegalTransitionError) throw e;
-    // Broker failure after submission: mark FAILED truthfully, never fake success.
-    logger.error("order_submit_failed", { orderId: order.id, err: String(e) });
-    try {
-      assertTransition("SUBMITTED", "FAILED");
-      await prisma.order.update({
-        where: { id: order.id },
-        data: { status: "FAILED", brokerMessage: "Broker communication failed — order not confirmed. Reconciliation pending.", finalAt: new Date() },
-      });
-      await audit({ userId: user.id, category: "ORDER", action: "ORDER.FAILED", target: order.id, detail: { reason: "broker_communication" }, ip });
-    } catch {
-      // transition race — leave for reconciler
+    logger.error("order_submit_transport_failed", { orderId: order.id, err: String(e) });
+    await audit({ userId: user.id, category: "ORDER", action: "ORDER.SUBMIT_UNKNOWN", target: order.id, detail: { reason: "transport_error", mode: input.mode }, ip });
+    throw new OrderError(502, "BROKER_UNKNOWN", "Broker communication failed after submission — the order outcome is UNKNOWN. Check the orders page before retrying; reconciliation will resolve it.");
+  }
+
+  if (!result.brokerOrderId) {
+    if (result.status === "PENDING") {
+      // No broker id and no confirmation: the order may still exist broker-side.
+      await audit({ userId: user.id, category: "ORDER", action: "ORDER.SUBMIT_UNKNOWN", target: order.id, detail: { reason: "no_broker_id", mode: input.mode }, ip });
+      throw new OrderError(502, "BROKER_UNKNOWN", result.message || "The broker did not confirm the order — outcome unknown. Reconciliation pending; do not resubmit yet.");
     }
-    throw new OrderError(502, "BROKER_FAILED", "Broker communication failed. The order was NOT confirmed — check the orders page before retrying.");
+    assertTransition("SUBMITTED", "REJECTED");
+    order = await prisma.order.update({
+      where: { id: order.id },
+      data: { status: "REJECTED", brokerMessage: result.message, finalAt: new Date() },
+    });
+    await audit({ userId: user.id, category: "ORDER", action: "ORDER.REJECTED", target: order.id, detail: { message: result.message }, ip });
+    throw new OrderError(422, "BROKER_REJECTED", result.message);
+  }
+
+  if (result.status === "COMPLETE" && result.filled) {
+    const fillPrice = result.avgFillPrice ?? refPrice;
+    const charges = computeCharges(fillPrice, input.quantity, input.side, {
+      ...getPaperFeeConfig(),
+      product: input.product,
+    });
+    try {
+      order = await applyFill(order.id, user.id, fillPrice, input.quantity, charges.total, result.brokerOrderId, result.message);
+    } catch (e) {
+      // The broker CONFIRMED the fill; only local bookkeeping failed. Never
+      // mark FAILED here — the reconciler re-applies the fill from the broker.
+      logger.error("order_fill_ledger_failed", { orderId: order.id, err: String(e) });
+      await audit({ userId: user.id, category: "ORDER", action: "ORDER.FILL_PENDING_RECONCILIATION", target: order.id, detail: { price: fillPrice, qty: input.quantity, mode: input.mode }, ip });
+      throw new OrderError(502, "FILL_UNBOOKED", "The broker confirmed the fill but it could not be booked yet — reconciliation will retry. Do not resubmit.");
+    }
+  } else {
+    assertTransition("SUBMITTED", "ACCEPTED");
+    order = await prisma.order.update({
+      where: { id: order.id },
+      data: {
+        status: "ACCEPTED",
+        brokerOrderId: result.brokerOrderId,
+        brokerMessage: result.message,
+      },
+    });
+    await audit({ userId: user.id, category: "ORDER", action: "ORDER.ACCEPTED", target: order.id, detail: { message: result.message, mode: input.mode }, ip });
   }
 
   return order;
@@ -279,9 +308,15 @@ export async function applyFill(
               : (existing.avgPrice - price) * closedQty;
         }
         const newQty = oldQty + signedQty;
-        const newAvg = sameDirection
-          ? (existing.avgPrice * Math.abs(oldQty) + price * qty) / (Math.abs(oldQty) + qty)
-          : price; // position closed or reversed
+        // A PARTIAL close (sell part of a long / buy back part of a short)
+        // must keep the remaining cost basis — resetting it to the exit price
+        // fabricated zero-P&L sales afterwards.
+        const partialClose = closes && newQty !== 0 && Math.sign(newQty) === Math.sign(oldQty);
+        const newAvg = partialClose
+          ? existing.avgPrice
+          : sameDirection
+            ? (existing.avgPrice * Math.abs(oldQty) + price * qty) / (Math.abs(oldQty) + qty)
+            : price; // full close (avg irrelevant) or reversal
         await tx.position.update({
           where: { id: existing.id },
           data: {
@@ -327,62 +362,126 @@ export async function cancelOrder(user: SessionUser, orderId: string, ip: string
   return updated;
 }
 
+const RECONCILE_GIVE_UP_MS = 24 * 3600_000;
+
 /**
  * Reconciler: any order stuck in a transient state for > 60s is checked with
  * the broker before ANY retry is attempted. Paper orders resolve from the
- * paper feed; live orders query order status.
+ * paper feed; live orders query order status, and live orders with no broker
+ * id are matched against the broker's order book. Wired into the portfolio and
+ * orders read paths plus the cron tick, and stamps lastReconciledAt.
  */
 export async function reconcileStuckOrders(userId: string): Promise<number> {
   const cutoff = new Date(Date.now() - 60_000);
   const stuck = await prisma.order.findMany({
     where: { userId, status: { in: ["PENDING_SUBMIT", "SUBMITTED"] }, createdAt: { lt: cutoff } },
   });
+  if (stuck.length === 0) return 0;
   let fixed = 0;
   for (const order of stuck) {
-    if (order.brokerOrderId) {
-      const adapter = await getBrokerAdapter({ mode: order.mode, userId }).catch(() => null);
-      const remote = adapter
-        ? await adapter.getOrder(order.brokerOrderId).catch(() => null)
-        : null;
-      if (remote?.status === "COMPLETE" && remote.avgFillPrice) {
-        await applyFill(order.id, userId, remote.avgFillPrice, remote.filledQty || order.quantity, 0, order.brokerOrderId, remote.message);
-        fixed++;
-        continue;
-      }
-      if (remote?.status === "REJECTED") {
-        assertTransition(order.status, "REJECTED");
-        await prisma.order.update({ where: { id: order.id }, data: { status: "REJECTED", brokerMessage: remote.message, finalAt: new Date() } });
-        await audit({ userId, category: "ORDER", action: "ORDER.RECONCILED_REJECTED", target: order.id });
-        fixed++;
-        continue;
-      }
-      if (remote?.status === "OPEN") {
-        assertTransition(order.status, "ACCEPTED");
-        await prisma.order.update({ where: { id: order.id }, data: { status: "ACCEPTED", brokerMessage: remote.message } });
-        await audit({ userId, category: "ORDER", action: "ORDER.RECONCILED_OPEN", target: order.id });
-        fixed++;
-        continue;
-      }
-      // Still unknown → mark FAILED truthfully rather than retrying blind.
-      assertTransition(order.status, "FAILED");
-      await prisma.order.update({
-        where: { id: order.id },
-        data: { status: "FAILED", brokerMessage: "Reconciliation could not confirm the order — do NOT resubmit without checking the broker app.", finalAt: new Date() },
-      });
-      await audit({ userId, category: "ORDER", action: "ORDER.RECONCILED_UNKNOWN", target: order.id });
-      fixed++;
-    } else {
-      // Never reached a broker: safe to fail locally.
-      assertTransition(order.status, "FAILED");
-      await prisma.order.update({
-        where: { id: order.id },
-        data: { status: "FAILED", brokerMessage: "Order never reached the broker (submission interrupted).", finalAt: new Date() },
-      });
-      await audit({ userId, category: "ORDER", action: "ORDER.RECONCILED_LOCAL_FAIL", target: order.id });
-      fixed++;
+    try {
+      if (await reconcileOne(order)) fixed++;
+    } catch (e) {
+      logger.error("order_reconcile_failed", { orderId: order.id, err: String(e) });
     }
   }
+  await prisma.portfolioAccount
+    .updateMany({ where: { userId }, data: { lastReconciledAt: new Date() } })
+    .catch(() => undefined);
   return fixed;
+}
+
+async function reconcileOne(input: Order): Promise<boolean> {
+  let order = input;
+  const auditReconciled = (action: string, detail: Record<string, unknown> = {}) =>
+    audit({ userId: order.userId, category: "ORDER", action, target: order.id, detail });
+
+  if (order.status === "PENDING_SUBMIT") {
+    // Never handed to the broker: safe to fail locally.
+    assertTransition(order.status, "FAILED");
+    await prisma.order.update({
+      where: { id: order.id },
+      data: { status: "FAILED", brokerMessage: "Order never reached the broker (submission interrupted).", finalAt: new Date() },
+    });
+    await auditReconciled("ORDER.RECONCILED_LOCAL_FAIL");
+    return true;
+  }
+
+  const adapter = await getBrokerAdapter({ mode: order.mode, userId: order.userId }).catch(() => null);
+
+  // Live order with no broker id: try to adopt it from the order book.
+  if (!order.brokerOrderId && order.mode === "LIVE" && adapter) {
+    const adoptedId = await adoptFromOrderBook(order, adapter);
+    if (adoptedId) {
+      await prisma.order.update({ where: { id: order.id }, data: { brokerOrderId: adoptedId } });
+      order = { ...order, brokerOrderId: adoptedId };
+      await auditReconciled("ORDER.RECONCILED_ADOPTED", { brokerOrderId: adoptedId });
+    }
+  }
+
+  let remote: RemoteOrder | null = null;
+  if (order.brokerOrderId && adapter) {
+    remote = await adapter.getOrder(order.brokerOrderId).catch(() => null);
+  }
+
+  if (remote?.status === "COMPLETE" && remote.avgFillPrice) {
+    await applyFill(order.id, order.userId, remote.avgFillPrice, remote.filledQty || order.quantity, 0, order.brokerOrderId, remote.message);
+    await auditReconciled("ORDER.RECONCILED_FILLED", { price: remote.avgFillPrice });
+    return true;
+  }
+  if (remote?.status === "REJECTED") {
+    assertTransition(order.status, "REJECTED");
+    await prisma.order.update({ where: { id: order.id }, data: { status: "REJECTED", brokerMessage: remote.message, finalAt: new Date() } });
+    await auditReconciled("ORDER.RECONCILED_REJECTED");
+    return true;
+  }
+  if (remote?.status === "OPEN") {
+    assertTransition(order.status, "ACCEPTED");
+    await prisma.order.update({ where: { id: order.id }, data: { status: "ACCEPTED", brokerMessage: remote.message } });
+    await auditReconciled("ORDER.RECONCILED_OPEN");
+    return true;
+  }
+
+  // Still unknown. A PAPER order with no broker id truly never reached the
+  // (simulated) broker; everything else gets a retry window before being
+  // failed — a WRONG terminal state here could hide a real fill.
+  const resolvableNow = !order.brokerOrderId && order.mode === "PAPER";
+  const giveUp = Date.now() - order.createdAt.getTime() > RECONCILE_GIVE_UP_MS;
+  if (resolvableNow || giveUp) {
+    assertTransition(order.status, "FAILED");
+    await prisma.order.update({
+      where: { id: order.id },
+      data: {
+        status: "FAILED",
+        brokerMessage: resolvableNow
+          ? "Order never reached the broker (submission interrupted)."
+          : "Reconciliation could not confirm this order for 24h — check your broker app before acting. Do NOT resubmit blindly.",
+        finalAt: new Date(),
+      },
+    });
+    await auditReconciled(resolvableNow ? "ORDER.RECONCILED_LOCAL_FAIL" : "ORDER.RECONCILED_UNKNOWN");
+    return true;
+  }
+  return false; // keep waiting; retried on the next read / cron tick
+}
+
+/** Find an unclaimed broker order matching symbol/side/quantity on the book. */
+async function adoptFromOrderBook(order: Order, adapter: BrokerAdapter): Promise<string | null> {
+  const book = await adapter.getOrderBook().catch(() => []);
+  const claimed = await prisma.order.findMany({
+    where: { userId: order.userId, brokerOrderId: { not: null } },
+    select: { brokerOrderId: true },
+  });
+  const claimedIds = new Set(claimed.map((c) => c.brokerOrderId));
+  const matches = book.filter(
+    (b) =>
+      b.symbol === order.symbol &&
+      b.side === order.side &&
+      b.quantity === order.quantity &&
+      (b.status === "OPEN" || b.status === "COMPLETE" || b.status === "PENDING") &&
+      !claimedIds.has(b.brokerOrderId)
+  );
+  return matches[0]?.brokerOrderId ?? null;
 }
 
 /**
@@ -395,13 +494,24 @@ export async function processPendingPaperLimits(): Promise<number> {
     take: 100,
   });
   if (resting.length === 0) return 0;
+  // A resting limit order must not fill while its owner has the kill switch
+  // ON, deleted the account, or never verified their email.
+  const owners = await prisma.user.findMany({
+    where: { id: { in: [...new Set(resting.map((o) => o.userId))] } },
+    select: { id: true, killSwitch: true, deletedAt: true, emailVerified: true },
+  });
+  const blocked = new Set(
+    owners.filter((u) => u.killSwitch || u.deletedAt || !u.emailVerified).map((u) => u.id)
+  );
+  const fillable = resting.filter((o) => !blocked.has(o.userId));
+  if (fillable.length === 0) return 0;
   // Resting orders here are PAPER only, so always use the simulated broker.
   const adapter = await getBrokerAdapter({ mode: "PAPER" });
-  const symbols = [...new Set(resting.map((o) => o.symbol))];
+  const symbols = [...new Set(fillable.map((o) => o.symbol))];
   const quotes = await adapter.quote(symbols);
   const bySymbol = new Map(quotes.map((q) => [q.symbol, q.lastPrice]));
   let filled = 0;
-  for (const order of resting) {
+  for (const order of fillable) {
     const last = bySymbol.get(order.symbol);
     if (!last) continue;
     const fillPrice = paperLimitFillPrice({ side: order.side, limitPrice: order.limitPrice }, last);

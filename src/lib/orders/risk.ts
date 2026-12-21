@@ -96,17 +96,18 @@ export async function runRiskChecks(input: RiskCheckInput): Promise<RiskCheckRes
   });
 
   // 7. Funds / position sanity (long-only: you cannot sell what you do not hold)
+  // Values are already net of resting (non-terminal) orders.
   if (input.side === "BUY") {
     checks.push({
       name: "sufficient_funds",
       ok: input.availableCash >= estimatedValue,
-      detail: `available ₹${Math.round(input.availableCash).toLocaleString("en-IN")}`,
+      detail: `available ₹${Math.round(input.availableCash).toLocaleString("en-IN")} (net of open buy orders)`,
     });
   } else {
     checks.push({
       name: "sufficient_holdings",
       ok: input.quantity <= input.availableQty,
-      detail: `selling ${input.quantity} vs holding ${input.availableQty}`,
+      detail: `selling ${input.quantity} vs holding ${input.availableQty} (net of open sell orders)`,
     });
   }
 
