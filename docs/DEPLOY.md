@@ -162,15 +162,16 @@ Then swap the in-memory store in `src/lib/rate-limit.ts` for `@upstash/ratelimit
 
 ```bash
 docker compose up --build     # builds the app, SQLite profile, port 3000
-# optional Postgres profile for Supabase-parity testing:
+# Set a strong, local-only POSTGRES_PASSWORD in your shell or .env first.
+# The optional Postgres profile binds only to localhost:
 docker compose --profile postgres up
 ```
 
 ## GitHub Actions cron (alternative to Vercel Cron)
 
-`.github/workflows/cron.yml` runs the tick against your deployed `/api/cron/tick` every 5
-minutes with `CRON_SECRET` from repo secrets. Enable only if you disable Vercel Cron to avoid
-double-ticking.
+`.github/workflows/cron.yml` is manual-only by default because this project uses Vercel Cron.
+To schedule it, add a GitHub Actions `schedule` trigger and set `APP_URL` and `CRON_SECRET` as
+repository secrets. Disable Vercel Cron first to avoid double-ticking.
 
 ## Strategy builder, auto paper, sharing and alert channels
 
@@ -184,9 +185,10 @@ double-ticking.
   (09:30 IST). Price/RSI/200-day-average/52-week alerts and auto paper are therefore checked
   once a day. For 5-minute checks, use an external scheduler that calls `/api/cron/tick`
   with `Authorization: Bearer <CRON_SECRET>` (and remove the Vercel cron to avoid double ticks).
-- **TradingView webhook**: Settings → TradingView webhook → Generate. Use the URL as the
-  alert webhook URL with a JSON message such as
-  `{"symbol":"RELIANCE","side":"BUY","quantity":5,"id":"{{timenum}}"}`. Always PAPER orders.
+- **TradingView webhook**: Settings → TradingView webhook → Generate token. Use the displayed
+  endpoint as the alert webhook URL and include the generated token in the JSON message body,
+  for example `{"token":"<generated-token>","symbol":"RELIANCE","side":"BUY","quantity":5,"id":"{{timenum}}"}`.
+  The token is shown only once and stored as a hash. Always PAPER orders.
 - **Alert channels** (optional, free tiers available):
   - Email: set `SMTP_URL` (and `MAIL_FROM`). Users can turn email alerts on/off in Settings.
   - Telegram: set `TELEGRAM_BOT_TOKEN` (from @BotFather). Users enter their chat ID in Settings.

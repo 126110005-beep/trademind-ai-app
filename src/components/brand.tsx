@@ -7,30 +7,14 @@ type SvgProps = React.SVGProps<SVGSVGElement>;
 export function LogoMark({ className, ...props }: SvgProps) {
   return (
     <svg viewBox="0 0 40 40" fill="none" className={cn("h-8 w-8", className)} aria-hidden {...props}>
-      <defs>
-        <linearGradient id="tm-logo-bg" x1="4" y1="2" x2="37" y2="39" gradientUnits="userSpaceOnUse">
-          <stop stopColor="#6366F1" />
-          <stop offset="0.55" stopColor="#4F46E5" />
-          <stop offset="1" stopColor="#7C3AED" />
-        </linearGradient>
-        <linearGradient id="tm-logo-line" x1="8" y1="30" x2="33" y2="9" gradientUnits="userSpaceOnUse">
-          <stop stopColor="#A5F3FC" />
-          <stop offset="1" stopColor="#FFFFFF" />
-        </linearGradient>
-        <linearGradient id="tm-logo-shine" x1="6" y1="4" x2="22" y2="22" gradientUnits="userSpaceOnUse">
-          <stop stopColor="#FFFFFF" stopOpacity="0.28" />
-          <stop offset="1" stopColor="#FFFFFF" stopOpacity="0" />
-        </linearGradient>
-      </defs>
-      <rect x="1" y="1" width="38" height="38" rx="11" fill="url(#tm-logo-bg)" />
-      <rect x="1" y="1" width="38" height="38" rx="11" fill="url(#tm-logo-shine)" />
-      <rect x="1.5" y="1.5" width="37" height="37" rx="10.5" stroke="white" strokeOpacity="0.18" />
+      <rect x="1" y="1" width="38" height="38" rx="11" fill="#0B746E" />
+      <rect x="1.5" y="1.5" width="37" height="37" rx="10.5" stroke="white" strokeOpacity="0.2" />
       <path d="M11.5 18.5V27.5M11.5 21.5H15.5V26H11.5" stroke="white" strokeOpacity="0.55" strokeWidth="1.6" strokeLinecap="round" />
       <rect x="18.5" y="15" width="4" height="10.5" rx="1.2" fill="white" fillOpacity="0.9" />
       <path d="M20.5 12.5V28.5" stroke="white" strokeWidth="1.6" strokeLinecap="round" />
-      <path d="M8.5 29.5L15.5 23L20.5 25.5L31 12.5" stroke="url(#tm-logo-line)" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M8.5 29.5L15.5 23L20.5 25.5L31 12.5" stroke="#D8F1EB" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
       <path d="M31 12.5L30.5 15.6M31 12.5L27.9 12.2" stroke="white" strokeWidth="2" strokeLinecap="round" />
-      <circle cx="31" cy="12.5" r="2.2" fill="#A5F3FC" />
+      <circle cx="31" cy="12.5" r="2.2" fill="#A8E5D9" />
     </svg>
   );
 }
@@ -41,7 +25,7 @@ export function Brand({ className, markClassName }: { className?: string; markCl
       <LogoMark className={markClassName} />
       <span className="flex items-baseline gap-1 text-[17px] font-semibold tracking-[-0.02em]">
         TradeMind
-        <span className="rounded-md bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-indigo-400">
+        <span className="rounded-md bg-primary/10 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-primary">
           AI
         </span>
       </span>

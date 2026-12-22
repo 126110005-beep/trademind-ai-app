@@ -5,7 +5,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardDescription } from "@/components/ui/card";
 import { api } from "@/lib/client/api";
 
 export default function ResetPasswordPage() {
@@ -32,7 +32,7 @@ export default function ResetPasswordPage() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Choose a new password</CardTitle>
+        <h1 className="text-lg font-semibold tracking-tight">Choose a new password</h1>
         <CardDescription>Open the reset link from your email to reach this page.</CardDescription>
       </CardHeader>
       <CardContent>
@@ -47,6 +47,7 @@ export default function ResetPasswordPage() {
               <Label htmlFor="password">New password</Label>
               <Input
                 id="password"
+                name="new-password"
                 type="password"
                 required
                 value={password}

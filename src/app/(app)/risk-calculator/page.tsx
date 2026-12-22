@@ -47,19 +47,19 @@ export default function RiskCalculatorPage() {
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="grid gap-1.5">
               <Label htmlFor="risk-account">Account size (₹)</Label>
-              <Input id="risk-account" type="number" min="0" step="any" inputMode="decimal" value={accountSize} onChange={(event) => setAccountSize(event.target.value)} placeholder="e.g. 100000" />
+              <Input id="risk-account" name="account-size" autoComplete="off" type="number" min="0" step="any" inputMode="decimal" value={accountSize} onChange={(event) => setAccountSize(event.target.value)} placeholder="e.g. 100000" />
             </div>
             <div className="grid gap-1.5">
               <Label htmlFor="risk-percent">Risk budget per trade (%)</Label>
-              <Input id="risk-percent" type="number" min="0" max="100" step="any" inputMode="decimal" value={riskPct} onChange={(event) => setRiskPct(event.target.value)} placeholder="e.g. 1" />
+              <Input id="risk-percent" name="risk-percent" autoComplete="off" type="number" min="0" max="100" step="any" inputMode="decimal" value={riskPct} onChange={(event) => setRiskPct(event.target.value)} placeholder="e.g. 1" />
             </div>
             <div className="grid gap-1.5">
               <Label htmlFor="risk-entry">Entry price (₹)</Label>
-              <Input id="risk-entry" type="number" min="0" step="any" inputMode="decimal" value={entryPrice} onChange={(event) => setEntryPrice(event.target.value)} placeholder="e.g. 100" />
+              <Input id="risk-entry" name="entry-price" autoComplete="off" type="number" min="0" step="any" inputMode="decimal" value={entryPrice} onChange={(event) => setEntryPrice(event.target.value)} placeholder="e.g. 100" />
             </div>
             <div className="grid gap-1.5">
               <Label htmlFor="risk-stop">Stop price (₹)</Label>
-              <Input id="risk-stop" type="number" min="0" step="any" inputMode="decimal" value={stopPrice} onChange={(event) => setStopPrice(event.target.value)} placeholder="e.g. 95" />
+              <Input id="risk-stop" name="stop-price" autoComplete="off" type="number" min="0" step="any" inputMode="decimal" value={stopPrice} onChange={(event) => setStopPrice(event.target.value)} placeholder="e.g. 95" />
             </div>
           </div>
         </CardContent>

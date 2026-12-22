@@ -8,7 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input, Label, Textarea } from "@/components/ui/input";
-import { Skeleton } from "@/components/ui/states";
+import { EmptyState, ErrorState, Skeleton } from "@/components/ui/states";
 import { parseJournalEntries, upsertJournalEntry, type PaperJournalEntry } from "@/lib/journal/storage";
 
 interface UserResponse {
@@ -134,8 +134,13 @@ export default function PaperJournalPage() {
     return <Skeleton className="h-[520px] w-full" />;
   }
   if (userQuery.error || portfolioQuery.error) {
-    const cause = userQuery.error ?? portfolioQuery.error;
-    return <p role="alert" className="text-sm text-danger">{cause instanceof Error ? cause.message : "Paper fills could not be loaded."}</p>;
+    return (
+      <ErrorState
+        title="Paper fills couldn’t load"
+        description="Your local journal notes are unchanged. Retry to refresh the paper fills."
+        action={<Button variant="outline" onClick={() => { void userQuery.refetch(); void portfolioQuery.refetch(); }}>Retry</Button>}
+      />
+    );
   }
 
   return (
@@ -158,7 +163,7 @@ export default function PaperJournalPage() {
         <CardContent className="space-y-3">
           {storageError && <p role="alert" className="text-sm text-danger">Journal storage error: {storageError} Saving is disabled to protect existing browser data.</p>}
           {paperFills.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No paper fills are available to journal yet.</p>
+            <EmptyState title="No paper fills yet" description="Confirmed paper fills will appear here so you can record a thesis and review." />
           ) : (
             <ul className="divide-y divide-border">
               {paperFills.map((fill) => {
@@ -189,15 +194,15 @@ export default function PaperJournalPage() {
           <CardContent className="space-y-4">
             <div className="grid gap-1.5">
               <Label htmlFor="journal-thesis">Pre-trade thesis / plan</Label>
-              <Textarea id="journal-thesis" maxLength={2000} value={thesis} onChange={(event) => setThesis(event.target.value)} placeholder="What conditions supported this paper trade? What would invalidate the idea?" />
+              <Textarea id="journal-thesis" name="thesis" autoComplete="off" maxLength={2000} value={thesis} onChange={(event) => setThesis(event.target.value)} placeholder="What conditions supported this paper trade? What would invalidate the idea?" />
             </div>
             <div className="grid gap-1.5">
               <Label htmlFor="journal-tags">Tags (comma-separated, up to 10)</Label>
-              <Input id="journal-tags" value={tags} onChange={(event) => setTags(event.target.value)} placeholder="setup, risk, review" />
+              <Input id="journal-tags" name="tags" autoComplete="off" value={tags} onChange={(event) => setTags(event.target.value)} placeholder="setup, risk, review" />
             </div>
             <div className="grid gap-1.5">
               <Label htmlFor="journal-review">Post-trade review</Label>
-              <Textarea id="journal-review" maxLength={2000} value={review} onChange={(event) => setReview(event.target.value)} placeholder="What happened versus the plan? What would you change in the process?" />
+              <Textarea id="journal-review" name="review" autoComplete="off" maxLength={2000} value={review} onChange={(event) => setReview(event.target.value)} placeholder="What happened versus the plan? What would you change in the process?" />
             </div>
             {saveError && <p role="alert" className="text-sm text-danger">{saveError}</p>}
             <div className="flex gap-2">

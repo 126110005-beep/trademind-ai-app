@@ -7,7 +7,7 @@ import { api } from "@/lib/client/api";
 import { fmtINR, fmtNum, fmtDate, fmtDateTime } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/states";
+import { ErrorState, Skeleton } from "@/components/ui/states";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { EquityChart, MonthlyHeatmap } from "@/components/charts/results-charts";
 import type { BacktestResult } from "@/lib/engine/types";
@@ -20,7 +20,7 @@ const pct = (v: number, d = 2) => `${v.toFixed(d)}%`;
 
 /** Print-friendly backtest tearsheet. "Print / Save as PDF" uses the browser print dialog. */
 export function BacktestReportView({ runId }: { runId: string }) {
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: ["backtest", runId],
     queryFn: () => api<ReportResp>(`/api/backtests/${runId}`),
   });
@@ -34,7 +34,7 @@ export function BacktestReportView({ runId }: { runId: string }) {
   }, [data]);
 
   if (isLoading) return <Skeleton className="h-[720px] w-full" />;
-  if (error || !data) return <p className="py-12 text-center text-muted-foreground">Backtest not found.</p>;
+  if (error || !data) return <ErrorState title="Backtest report couldn’t load" description="The report is unchanged. Retry to load it." action={<Button variant="outline" onClick={() => refetch()}>Retry</Button>} />;
 
   const r = data.run.result;
   const m = r.metrics;

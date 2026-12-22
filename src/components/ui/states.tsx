@@ -40,6 +40,27 @@ export function EmptyState({
   );
 }
 
+export function ErrorState({
+  title = "This information is unavailable",
+  description = "Check your connection and try again.",
+  action,
+}: {
+  title?: string;
+  description?: string;
+  action?: React.ReactNode;
+}) {
+  return (
+    <div role="alert" className="flex flex-col items-center justify-center gap-3 rounded-lg border border-danger/25 bg-danger/5 px-6 py-8 text-center">
+      <AlertTriangle className="h-5 w-5 text-danger" aria-hidden />
+      <div>
+        <p className="font-semibold">{title}</p>
+        <p className="mx-auto mt-1 max-w-sm text-sm text-muted-foreground">{description}</p>
+      </div>
+      {action}
+    </div>
+  );
+}
+
 export function StaleDataBanner({ label, asOf }: { label: string; asOf?: string }) {
   return (
     <div className="flex items-center gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-1.5 text-xs text-warning">

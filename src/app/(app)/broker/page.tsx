@@ -8,6 +8,7 @@ import { fmtDateTime } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { ErrorState, Skeleton } from "@/components/ui/states";
 
 interface BrokerResp {
   demoMode: boolean;
@@ -20,7 +21,7 @@ interface BrokerResp {
 
 export default function BrokerPage() {
   const qc = useQueryClient();
-  const { data, isLoading } = useQuery({ queryKey: ["broker"], queryFn: () => api<BrokerResp>("/api/broker") });
+  const { data, isLoading, isError, refetch } = useQuery({ queryKey: ["broker"], queryFn: () => api<BrokerResp>("/api/broker") });
 
   const startAuth = useMutation({
     mutationFn: () => api<{ demo?: boolean; authorizeUrl?: string; message?: string }>("/api/broker/upstox/authorize", { method: "POST" }),
@@ -42,7 +43,8 @@ export default function BrokerPage() {
     },
   });
 
-  if (isLoading) return null;
+  if (isLoading) return <div aria-busy="true" aria-label="Loading broker connection" className="mx-auto max-w-3xl space-y-4"><Skeleton className="h-8 w-52" /><Skeleton className="h-56 w-full" /></div>;
+  if (isError || !data) return <div className="mx-auto max-w-3xl py-10"><ErrorState title="Broker connection details couldn’t load" description="No broker setting was changed. Retry to check the connection." action={<Button variant="outline" onClick={() => refetch()}>Retry</Button>} /></div>;
 
   const status = data?.connection?.status ?? "NOT_CONNECTED";
 

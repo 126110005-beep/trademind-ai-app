@@ -12,7 +12,7 @@ import { Badge, PnlBadge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Skeleton } from "@/components/ui/states";
+import { ErrorState, Skeleton } from "@/components/ui/states";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { EquityChart, DrawdownChart, MonthlyHeatmap, SensitivityHeatmap } from "@/components/charts/results-charts";
@@ -45,7 +45,7 @@ interface ShareResponse {
 
 export function BacktestResultView({ runId }: { runId: string }) {
   const qc = useQueryClient();
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: ["backtest", runId],
     queryFn: () => api<BacktestRunResponse>(`/api/backtests/${runId}`),
   });
@@ -71,10 +71,11 @@ export function BacktestResultView({ runId }: { runId: string }) {
   if (isLoading) return <Skeleton className="h-[720px] w-full" />;
   if (error || !data) {
     return (
-      <div className="py-12 text-center">
-        <p className="font-medium">Backtest not found</p>
-        <Link href="/backtests" className="text-sm text-primary hover:underline">← All backtests</Link>
-      </div>
+      <ErrorState
+        title="Backtest couldn’t load"
+        description="The run may be unavailable. Retry or return to your saved runs."
+        action={<div className="flex gap-2"><Button variant="outline" onClick={() => refetch()}>Retry</Button><Link href="/backtests"><Button variant="ghost">All backtests</Button></Link></div>}
+      />
     );
   }
 

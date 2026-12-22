@@ -10,7 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input, Label } from "@/components/ui/input";
-import { EmptyState, Skeleton } from "@/components/ui/states";
+import { EmptyState, ErrorState, Skeleton } from "@/components/ui/states";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import type { AlertKind, AlertStatus } from "@prisma/client";
 
@@ -38,7 +38,7 @@ function kindNeedsThreshold(kind: string): boolean {
 
 export default function AlertsPage() {
   const qc = useQueryClient();
-  const { data, isLoading } = useQuery({ queryKey: ["alerts"], queryFn: () => api<AlertsResp>("/api/alerts"), refetchInterval: 15_000 });
+  const { data, isLoading, isError, refetch } = useQuery({ queryKey: ["alerts"], queryFn: () => api<AlertsResp>("/api/alerts"), refetchInterval: 15_000 });
 
   const [symbol, setSymbol] = useState("");
   const [kind, setKind] = useState<AlertKindValue>("PRICE_ABOVE");
@@ -87,7 +87,7 @@ export default function AlertsPage() {
         <CardContent className="grid gap-3 sm:grid-cols-4">
           <div className="grid gap-1.5">
             <Label htmlFor="al-symbol">Symbol</Label>
-            <Input id="al-symbol" placeholder="e.g. INFY" value={symbol} onChange={(e) => setSymbol(e.target.value)} />
+            <Input id="al-symbol" name="symbol" autoComplete="off" placeholder="e.g. INFY" value={symbol} onChange={(e) => setSymbol(e.target.value)} />
           </div>
           <div className="grid gap-1.5">
             <Label htmlFor="al-kind">Condition</Label>
@@ -102,8 +102,10 @@ export default function AlertsPage() {
             <Label htmlFor="al-threshold">Threshold{needsThreshold ? "" : " (not needed)"}</Label>
             <Input
               id="al-threshold"
+              name="threshold"
               type="number"
               step="0.05"
+              autoComplete="off"
               disabled={!needsThreshold}
               placeholder={needsThreshold ? "" : "No threshold"}
               value={needsThreshold ? threshold : ""}
@@ -112,7 +114,7 @@ export default function AlertsPage() {
           </div>
           <div className="flex items-end">
             <Button className="w-full" disabled={!symbol.trim() || (needsThreshold && !threshold) || create.isPending} onClick={() => create.mutate()}>
-              <Bell className="h-4 w-4" aria-hidden /> Create
+              <Bell className="h-4 w-4" aria-hidden /> {create.isPending ? "Creating…" : "Create"}
             </Button>
           </div>
           <p className="text-xs text-muted-foreground sm:col-span-4">
@@ -129,6 +131,8 @@ export default function AlertsPage() {
         <CardContent className="p-0">
           {isLoading ? (
             <Skeleton className="m-4 h-32" />
+          ) : isError ? (
+            <ErrorState title="Alerts couldn’t load" description="Your alerts are unchanged. Retry to refresh them." action={<Button variant="outline" size="sm" onClick={() => refetch()}>Retry</Button>} />
           ) : (data?.alerts.length ?? 0) === 0 ? (
             <EmptyState icon={<BellRing className="h-6 w-6" />} title="No alerts yet" description="Create one above — for example RSI(14) below 30 on a watchlist name." />
           ) : (
@@ -168,7 +172,11 @@ export default function AlertsPage() {
       <Card>
         <CardHeader><CardTitle className="text-base">Notifications</CardTitle></CardHeader>
         <CardContent>
-          {(data?.notifications.length ?? 0) === 0 ? (
+          {isLoading ? (
+            <Skeleton className="h-20 w-full" />
+          ) : isError ? (
+            <ErrorState title="Notifications couldn’t load" description="Retry to check for new messages." action={<Button variant="outline" size="sm" onClick={() => refetch()}>Retry</Button>} />
+          ) : (data?.notifications.length ?? 0) === 0 ? (
             <p className="text-sm text-muted-foreground">Nothing yet.</p>
           ) : (
             <ul className="space-y-2.5">

@@ -6,8 +6,9 @@ import { Lock } from "lucide-react";
 import { api } from "@/lib/client/api";
 import { fmtDateTime } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/states";
+import { EmptyState, ErrorState, Skeleton } from "@/components/ui/states";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
@@ -21,7 +22,7 @@ const CATEGORIES = ["ALL", "AUTH", "WATCHLIST", "STRATEGY", "BACKTEST", "ORDER",
 
 export default function AuditPage() {
   const [category, setCategory] = useState("ALL");
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ["audit", category],
     queryFn: () => api<AuditResp>(`/api/audit?category=${category === "ALL" ? "" : category}`),
     refetchInterval: 15_000,
@@ -48,6 +49,10 @@ export default function AuditPage() {
         <CardContent className="p-0">
           {isLoading ? (
             <Skeleton className="m-4 h-64" />
+          ) : isError ? (
+            <ErrorState title="Audit entries couldn’t load" description="Your audit history is unchanged. Retry to load it." action={<Button variant="outline" size="sm" onClick={() => refetch()}>Retry</Button>} />
+          ) : (data?.entries.length ?? 0) === 0 ? (
+            <EmptyState title="No audit entries for this filter" description="Choose another category or return after an action is recorded." />
           ) : (
             <Table>
               <TableHeader>

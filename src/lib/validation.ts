@@ -68,6 +68,11 @@ export const candlesQuerySchema = z.object({
   limit: z.coerce.number().int().min(10).max(2000).default(750),
 });
 
+export const instrumentsQuerySchema = z.object({
+  q: z.string().trim().optional(),
+  limit: z.coerce.number().int().min(1).default(100),
+});
+
 // Backtest config: fields are optional at the boundary; defaults are applied
 // by parsing with this schema (see backtests route).
 export const backtestConfigSchema = z.object({

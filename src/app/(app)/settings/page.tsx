@@ -12,16 +12,18 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input, Label } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
+import { ErrorState, Skeleton } from "@/components/ui/states";
 
 interface Me { user: { id: string; email: string; name: string; emailVerified: boolean; killSwitch: boolean; createdAt?: string } }
 interface Risk { settings: { maxOrderValue: number; maxGrossExposure: number; dailyLossLimit: number; maxOrdersPerDay: number }; killSwitch: boolean }
 interface NotifSettings {
   telegramChatId: string;
   emailAlertsEnabled: boolean;
-  webhookToken: string;
+  webhookConfigured: boolean;
   webhookUrl: string;
   telegramConfigured: boolean;
   emailConfigured: boolean;
+  webhookToken?: string;
 }
 
 export default function SettingsPage() {
@@ -42,8 +44,16 @@ export default function SettingsPage() {
   const riskVersion = "2026-12-01";
   const [telegramChatId, setTelegramChatId] = useState<string | null>(null);
   const [emailAlerts, setEmailAlerts] = useState<boolean | null>(null);
+  const [generatedWebhookToken, setGeneratedWebhookToken] = useState("");
   const tgValue = telegramChatId ?? notif.data?.telegramChatId ?? "";
-  const emailValue = emailAlerts ?? notif.data?.emailAlertsEnabled ?? true;
+  const emailValue = emailAlerts ?? notif.data?.emailAlertsEnabled ?? false;
+  const webhookMessage = JSON.stringify({
+    token: generatedWebhookToken,
+    symbol: "RELIANCE",
+    side: "BUY",
+    quantity: 5,
+    id: "{{timenum}}",
+  }, null, 2);
 
   useEffect(() => {
     if (me.data && !name) setName(me.data.user.name);
@@ -127,9 +137,10 @@ export default function SettingsPage() {
 
   const rotateWebhook = useMutation({
     mutationFn: () => api<NotifSettings>("/api/settings/webhook-token", { method: "POST" }),
-    onSuccess: () => {
+    onSuccess: (res) => {
+      setGeneratedWebhookToken(res.webhookToken ?? "");
       qc.invalidateQueries({ queryKey: ["notification-settings"] });
-      toast.success("Webhook URL ready");
+      toast.success("Webhook token generated. Copy it now; it will not be shown again.");
     },
     onError: (e: Error) => toast.error(e.message),
   });
@@ -141,6 +152,15 @@ export default function SettingsPage() {
       toast.success("Webhook URL copied");
     } catch {
       toast.error("Could not copy. Select the URL and copy it.");
+    }
+  };
+
+  const copyWebhookMessage = async () => {
+    try {
+      await navigator.clipboard.writeText(webhookMessage);
+      toast.success("TradingView alert JSON copied");
+    } catch {
+      toast.error("Could not copy. Select the JSON and copy it.");
     }
   };
 
@@ -159,18 +179,21 @@ export default function SettingsPage() {
   return (
     <div className="mx-auto max-w-3xl space-y-5">
       <h1 className="text-2xl font-bold">Settings</h1>
+      {me.isError && <ErrorState title="Profile settings couldn’t load" description="Retry to refresh your account details." action={<Button variant="outline" size="sm" onClick={() => me.refetch()}>Retry</Button>} />}
+      {risk.isError && <ErrorState title="Safety settings couldn’t load" description="Risk controls are unchanged. Retry to refresh them." action={<Button variant="outline" size="sm" onClick={() => risk.refetch()}>Retry</Button>} />}
+      {notif.isError && <ErrorState title="Alert channels couldn’t load" description="Your notification settings are unchanged. Retry to refresh them." action={<Button variant="outline" size="sm" onClick={() => notif.refetch()}>Retry</Button>} />}
 
       {/* Profile */}
       <Card>
         <CardHeader><CardTitle className="text-base">Profile</CardTitle></CardHeader>
         <CardContent className="grid gap-3">
-          <div className="grid gap-1.5">
+          {me.isLoading ? <Skeleton className="h-20 w-full" /> : <div className="grid gap-1.5">
             <Label htmlFor="s-email">Email (verified: {me.data?.user.emailVerified ? "yes" : "pending"})</Label>
-            <Input id="s-email" value={me.data?.user.email ?? ""} disabled />
-          </div>
+            <Input id="s-email" name="email" autoComplete="email" value={me.data?.user.email ?? ""} disabled />
+          </div>}
           <div className="grid gap-1.5">
             <Label htmlFor="s-name">Display name</Label>
-            <Input id="s-name" value={name} onChange={(e) => setName(e.target.value)} />
+            <Input id="s-name" name="display-name" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} />
           </div>
           <Button size="sm" className="w-fit" onClick={() => saveProfile.mutate()}>Save profile</Button>
         </CardContent>
@@ -182,11 +205,11 @@ export default function SettingsPage() {
         <CardContent className="grid gap-3">
           <div className="grid gap-1.5">
             <Label htmlFor="s-cur">Current password</Label>
-            <Input id="s-cur" type="password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} autoComplete="current-password" />
+            <Input id="s-cur" name="current-password" type="password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} autoComplete="current-password" />
           </div>
           <div className="grid gap-1.5">
             <Label htmlFor="s-new">New password (10+ chars, mixed case, digit)</Label>
-            <Input id="s-new" type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} autoComplete="new-password" />
+            <Input id="s-new" name="new-password" type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} autoComplete="new-password" />
           </div>
           <Button size="sm" className="w-fit" disabled={!currentPassword || !newPassword} onClick={() => changePassword.mutate()}>
             Change password
@@ -215,7 +238,7 @@ export default function SettingsPage() {
         <CardHeader className="flex-row items-center justify-between space-y-0">
           <CardTitle className="text-base">Safety controls</CardTitle>
           <Badge variant={risk.data?.killSwitch ? "danger" : "secondary"}>
-            Kill switch: {risk.data?.killSwitch ? "ON (all orders blocked)" : "off"}
+            {risk.isLoading ? "Loading safety status" : risk.isError ? "Safety status unavailable" : risk.data?.killSwitch ? "Kill switch on" : "Kill switch off"}
           </Badge>
         </CardHeader>
         <CardContent className="grid gap-4">
@@ -224,9 +247,11 @@ export default function SettingsPage() {
               <p className="font-medium">Global kill switch</p>
               <p className="text-xs text-muted-foreground">Blocks ALL order placement instantly (paper and live).</p>
             </div>
-            <Switch checked={risk.data?.killSwitch ?? false} onCheckedChange={(v) => toggleKill.mutate(v)} aria-label="Kill switch" />
+            <Switch checked={risk.data?.killSwitch ?? false} disabled={!risk.data || toggleKill.isPending} onCheckedChange={(v) => toggleKill.mutate(v)} aria-label="Kill switch" />
           </div>
-          {limits && (
+          {risk.isLoading ? (
+            <Skeleton className="h-36 w-full" />
+          ) : limits && (
             <div className="grid gap-3 sm:grid-cols-2">
               {(
                 [
@@ -240,6 +265,8 @@ export default function SettingsPage() {
                   <Label htmlFor={`l-${key}`}>{label}</Label>
                   <Input
                     id={`l-${key}`}
+                    name={key}
+                    autoComplete="off"
                     type="number"
                     value={limits[key]}
                     onChange={(e) => setLimits({ ...limits, [key]: Number(e.target.value) })}
@@ -272,14 +299,14 @@ export default function SettingsPage() {
           </div>
           <div className="grid gap-1.5">
             <Label htmlFor="s-tg">Telegram chat ID (optional)</Label>
-            <Input id="s-tg" placeholder="e.g. 123456789" value={tgValue} onChange={(e) => setTelegramChatId(e.target.value)} />
+            <Input id="s-tg" name="telegram-chat-id" autoComplete="off" placeholder="e.g. 123456789" value={tgValue} onChange={(e) => setTelegramChatId(e.target.value)} />
             <p className="text-xs text-muted-foreground">
               Create a bot with @BotFather, send it /start, then open api.telegram.org/bot&lt;your token&gt;/getUpdates in a browser and copy the chat id. {" "}
               {notif.data && !notif.data.telegramConfigured && "The server also needs TELEGRAM_BOT_TOKEN before Telegram messages can be sent."}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" onClick={() => saveNotif.mutate()} disabled={saveNotif.isPending}>Save channels</Button>
+            <Button size="sm" onClick={() => saveNotif.mutate()} disabled={saveNotif.isPending || !notif.data}>Save channels</Button>
             <Button size="sm" variant="outline" onClick={() => testNotif.mutate()} disabled={testNotif.isPending}>
               <Send className="h-4 w-4" aria-hidden /> {testNotif.isPending ? "Sending…" : "Send test alert"}
             </Button>
@@ -295,24 +322,31 @@ export default function SettingsPage() {
         <CardHeader>
           <CardTitle className="text-base">TradingView webhook</CardTitle>
           <p className="text-xs text-muted-foreground">
-            Use this URL as the webhook URL in a TradingView alert. The alert message must be JSON, for example:{" "}
-            <code className="rounded bg-secondary px-1 py-0.5 text-[11px]">{`{"symbol":"RELIANCE","side":"BUY","quantity":5,"id":"{{timenum}}"}`}</code>. It places a PAPER market order through your normal risk checks. quantity is optional — without it the app sizes the order from your max order value.
+            Use the endpoint below as the webhook URL and put your token in the alert&apos;s JSON message body, not in the URL. It places a PAPER market order through your normal risk checks. Quantity is optional — without it the app sizes the order from your max order value.
           </p>
         </CardHeader>
         <CardContent className="grid gap-2">
-          {notif.data?.webhookUrl ? (
-            <>
-              <div className="flex flex-wrap items-center gap-2 rounded-md border bg-secondary/40 p-2.5">
-                <code className="min-w-0 flex-1 break-all text-xs">{notif.data.webhookUrl}</code>
-                <Button size="sm" variant="outline" onClick={copyWebhook}><Copy className="h-4 w-4" aria-hidden /> Copy</Button>
-                <Button size="sm" variant="outline" onClick={() => rotateWebhook.mutate()} disabled={rotateWebhook.isPending}>Regenerate</Button>
-              </div>
-              <p className="text-xs text-muted-foreground">Keep this URL private. Regenerating revokes the old URL.</p>
-            </>
-          ) : (
-            <Button size="sm" className="w-fit" onClick={() => rotateWebhook.mutate()} disabled={rotateWebhook.isPending}>
-              {rotateWebhook.isPending ? "Generating…" : "Generate webhook URL"}
+          <div className="flex flex-wrap items-center gap-2 rounded-md border bg-secondary/40 p-2.5">
+            <code className="min-w-0 flex-1 break-all text-xs">{notif.data?.webhookUrl ?? ""}</code>
+            <Button size="sm" variant="outline" onClick={copyWebhook} disabled={!notif.data?.webhookUrl}>
+              <Copy className="h-4 w-4" aria-hidden /> Copy endpoint
             </Button>
+            <Button size="sm" variant="outline" onClick={() => rotateWebhook.mutate()} disabled={rotateWebhook.isPending}>
+              {rotateWebhook.isPending ? "Generating…" : notif.data?.webhookConfigured ? "Regenerate token" : "Generate token"}
+            </Button>
+          </div>
+          {notif.data?.webhookConfigured && !generatedWebhookToken && (
+            <p className="text-xs text-muted-foreground">A token is configured but cannot be shown again. Generate a new token to replace it.</p>
+          )}
+          {generatedWebhookToken && (
+            <div className="grid gap-2 rounded-md border p-3">
+              <p className="text-xs text-muted-foreground">Copy this token now. It is shown only after generation; regenerating revokes the previous token.</p>
+              <code className="break-all text-xs">{generatedWebhookToken}</code>
+              <pre className="overflow-x-auto rounded bg-secondary p-2 text-xs">{webhookMessage}</pre>
+              <Button size="sm" variant="outline" className="w-fit" onClick={copyWebhookMessage}>
+                <Copy className="h-4 w-4" aria-hidden /> Copy alert JSON
+              </Button>
+            </div>
           )}
         </CardContent>
       </Card>
@@ -345,18 +379,27 @@ export default function SettingsPage() {
               revoked immediately; order history is retained in anonymised form.
             </p>
             <div className="mt-2 grid gap-2 sm:grid-cols-3">
-              <Input placeholder="Email" value={deleteEmail} onChange={(e) => setDeleteEmail(e.target.value)} />
-              <Input placeholder="Password" type="password" value={deletePassword} onChange={(e) => setDeletePassword(e.target.value)} />
-              <Input placeholder='Type "DELETE"' value={deleteConfirm} onChange={(e) => setDeleteConfirm(e.target.value)} />
+              <div className="grid gap-1.5">
+                <Label htmlFor="delete-email">Email</Label>
+                <Input id="delete-email" name="delete-email" type="email" autoComplete="email" value={deleteEmail} onChange={(e) => setDeleteEmail(e.target.value)} />
+              </div>
+              <div className="grid gap-1.5">
+                <Label htmlFor="delete-password">Password</Label>
+                <Input id="delete-password" name="delete-password" type="password" autoComplete="current-password" value={deletePassword} onChange={(e) => setDeletePassword(e.target.value)} />
+              </div>
+              <div className="grid gap-1.5">
+                <Label htmlFor="delete-confirm">Type DELETE</Label>
+                <Input id="delete-confirm" name="delete-confirm" autoComplete="off" value={deleteConfirm} onChange={(e) => setDeleteConfirm(e.target.value)} />
+              </div>
             </div>
             <Button
               size="sm"
               variant="destructive"
               className="mt-2"
-              disabled={deleteConfirm !== "DELETE" || !deleteEmail || !deletePassword}
+              disabled={deleteConfirm !== "DELETE" || !deleteEmail || !deletePassword || deleteAccount.isPending}
               onClick={() => deleteAccount.mutate()}
             >
-              Permanently delete my account
+              {deleteAccount.isPending ? "Deleting…" : "Permanently delete my account"}
             </Button>
           </div>
         </CardContent>
