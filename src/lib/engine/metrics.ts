@@ -86,7 +86,16 @@ export function computeMetrics(
     // indexed series starts at `first` (≈ initial capital); use the RATIO
     const ratio = first > 0 ? bf / first : 1;
     benchCagr = (Math.pow(ratio, 1 / Math.max(benchmarkCurve.length / TRADING_DAYS, 1e-9)) - 1) * 100;
-    benchMaxDd = Math.max(...benchmarkCurve.map((p) => p.drawdownPct)) * 100;
+    // Drawdown of the benchmark's own indexed series. NOTE: rows of
+    // benchmarkCurve also carry the STRATEGY's drawdownPct — reading that
+    // field here made the "NIFTY max DD" metric mirror the strategy's own
+    // drawdown instead.
+    let benchPeak = benchmarkCurve[0].benchmark;
+    for (const p of benchmarkCurve) {
+      benchPeak = Math.max(benchPeak, p.benchmark);
+      if (benchPeak > 0) benchMaxDd = Math.max(benchMaxDd, 1 - p.benchmark / benchPeak);
+    }
+    benchMaxDd *= 100;
   }
 
   const totalCharges = trades.reduce((a, t) => a + t.charges, 0);

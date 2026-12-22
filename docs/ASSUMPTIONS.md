@@ -5,8 +5,9 @@ chosen and documented here. None of these require user credentials.
 
 ## Data
 
-1. **Demo dataset is fully simulated.** No real market data source works with zero credentials
-   and free licensing for redistribution. The seed generates a deterministic (mulberry32 PRNG),
+1. **`DATA_SOURCE=demo` is fully simulated.** No real market data source works with zero credentials
+   and free licensing for redistribution. This is not the default: `DATA_SOURCE=yahoo` fetches
+   Yahoo Finance data. The seed generates a deterministic (mulberry32 PRNG),
    reproducible ~4.2-year daily OHLCV series per symbol for 61 real NSE/BSE large/mid-cap names
    and the 3 headline indices, ending near plausible price anchors. Everything carries the
    `DEMO_SIMULATED` label and is never presented as broker data.
@@ -49,9 +50,10 @@ chosen and documented here. None of these require user credentials.
 
 ## Auth & infrastructure
 
-15. **Own email/password auth in demo mode** (bcrypt, hashed tokens, DB sessions) with the
-    Supabase upgrade path documented in DEPLOY.md. With zero SMTP credentials, verification and
-    reset links surface in-app (demo inbox) — disabled unless `DEMO_MODE=true`.
+15. **Supabase Auth handles email/password authentication** in all modes; the local `User` row is
+    mirrored for app data. A Supabase Auth URL and anon key are required. SMTP is optional but
+    Supabase email confirmation/recovery must be configured; bcrypt remains for legacy-account
+    migration.
 16. **Rate limiting is in-process** (fine for single-instance free tiers). Upstash swap
     documented; call signature unchanged.
 17. **RLS note**: demo mode enforces ownership in every query via Prisma `userId` filters and

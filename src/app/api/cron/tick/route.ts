@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { getEnv } from "@/lib/env";
 import { donchian, rsi, sma } from "@/lib/engine/indicators";
 import { getCandles, getQuotes } from "@/lib/market/data";
-import { processPendingPaperLimits } from "@/lib/orders/service";
+import { processPendingPaperLimits, reconcileStuckOrders } from "@/lib/orders/service";
 import { runAutoPaperStrategies } from "@/lib/strategies/auto";
 import { notifyUser } from "@/lib/notify";
 import { handler, jsonOk } from "@/lib/http";
@@ -101,7 +101,33 @@ const GET = handler(async (req: NextRequest) => {
     return jsonOk({ error: { code: "UNAUTHORIZED", message: "Bad cron secret" } }, { status: 401 });
   }
 
-  const filled = await processPendingPaperLimits();
+  // A quote failure must not abort the rest of the tick.
+  let filled = 0;
+  try {
+    filled = await processPendingPaperLimits();
+  } catch (e) {
+    logger.error("paper_limit_match_failed", { err: String(e) });
+  }
+
+  // Reconcile stuck transient orders and live resting orders for every
+  // affected user (paper + live).
+  const staleBefore = new Date(Date.now() - 60_000);
+  const stuckUsers = await prisma.order.findMany({
+    where: {
+      createdAt: { lt: staleBefore },
+      OR: [
+        { status: { in: ["PENDING_SUBMIT", "SUBMITTED"] } },
+        { mode: "LIVE", status: { in: ["ACCEPTED", "PARTIALLY_FILLED"] } },
+      ],
+    },
+    distinct: ["userId"],
+    select: { userId: true },
+    take: 100,
+  });
+  let reconciled = 0;
+  for (const { userId } of stuckUsers) {
+    reconciled += await reconcileStuckOrders(userId).catch(() => 0);
+  }
 
   // Evaluate active alerts.
   const alerts = await prisma.alert.findMany({ where: { status: "ACTIVE" } });
@@ -178,8 +204,8 @@ const GET = handler(async (req: NextRequest) => {
     logger.error("auto_paper_run_failed", { err: String(e) });
   }
 
-  logger.info("cron_tick", { filled, triggered, autoPaper });
-  return jsonOk({ ok: true, paperLimitFills: filled, alertsTriggered: triggered, autoPaper });
+  logger.info("cron_tick", { filled, triggered, reconciled, autoPaper });
+  return jsonOk({ ok: true, paperLimitFills: filled, alertsTriggered: triggered, reconciled, autoPaper });
 });
 
 export { GET };

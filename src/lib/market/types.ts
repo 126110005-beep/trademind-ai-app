@@ -99,6 +99,9 @@ export interface BrokerAdapter {
   placeOrder(req: PlaceOrderRequest): Promise<PlaceOrderResult>;
   cancelOrder(brokerOrderId: string): Promise<{ ok: boolean; message: string }>;
   getOrder(brokerOrderId: string): Promise<RemoteOrder | null>;
+  /** Current broker order book — the reconciler uses it to adopt live orders
+   *  whose submission outcome was unknown (no broker id returned). */
+  getOrderBook(): Promise<RemoteOrder[]>;
   getPositions(): Promise<RemotePosition[]>;
   getHoldings(): Promise<RemoteHolding[]>;
   getFunds(): Promise<{ available: number; used: number }>;

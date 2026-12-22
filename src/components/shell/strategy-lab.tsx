@@ -19,8 +19,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 
 interface CandlesResp { candles: Candle[]; source: string; missingBars: number; asOf: string }
 
-const STRATEGY_IDS = ["sma_crossover", "rsi_mean_reversion", "donchian_breakout", "momentum_rotation", "bollinger_reversion"];
-
 export function StrategyLabView({ strategyId }: { strategyId: string }) {
   const router = useRouter();
   const params = useSearchParams();

@@ -7,7 +7,8 @@ import { placeOrder } from "@/lib/orders/service";
 import { notifyUser } from "@/lib/notify";
 import { buildCustomStrategy, type CustomRules } from "@/lib/engine/custom";
 import { defaultParams, getStrategy } from "@/lib/engine/strategies";
-import type { StrategyDef } from "@/lib/engine/types";
+import { istDateString } from "@/lib/ist";
+import type { Candle, StrategyDef } from "@/lib/engine/types";
 import type { SessionUser } from "@/lib/auth/session";
 
 /**
@@ -107,7 +108,7 @@ export function serializeSavedStrategy(s: {
 
 /** Last completed IST trading date (bars with this date or later are not final yet). */
 export function istToday(now = new Date()): string {
-  return new Date(now.getTime() + 330 * 60000).toISOString().slice(0, 10);
+  return istDateString(now);
 }
 
 export function sessionUserFromRow(u: User): SessionUser {
@@ -132,6 +133,16 @@ export async function runAutoPaperStrategies(): Promise<{ evaluated: number; ord
   if (strategies.length === 0) return summary;
   const today = istToday();
 
+  // Benchmark series for relative-momentum strategies (others ignore it).
+  // Fetched once per run; without it momentum rotation would silently trade
+  // absolute momentum while its reasons still claim "versus NIFTY 50".
+  let benchmarkCandles: Candle[] | undefined;
+  try {
+    benchmarkCandles = (await getCandles("NIFTY50", { limit: 1500 })).candles;
+  } catch (e) {
+    logger.warn("auto_paper_benchmark_fetch_failed", { err: String(e) });
+  }
+
   for (const saved of strategies) {
     try {
       const user = await prisma.user.findUnique({ where: { id: saved.userId } });
@@ -147,7 +158,7 @@ export async function runAutoPaperStrategies(): Promise<{ evaluated: number; ord
       const barTs = completed[lastIdx].ts;
       if (saved.lastAutoBar === barTs) continue;
 
-      const signals = built.def.signals(completed, built.params);
+      const signals = built.def.signals(completed, built.params, benchmarkCandles);
       const sig = signals.find((s) => s.index === lastIdx);
       await prisma.savedStrategy.update({
         where: { id: saved.id },

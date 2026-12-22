@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/client/api";
-import { fmtINR, fmtPct, fmtDateTime, pnlTone } from "@/lib/utils";
+import { fmtINR, fmtDateTime } from "@/lib/utils";
 import { Badge, PnlBadge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/states";

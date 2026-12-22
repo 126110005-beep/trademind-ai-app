@@ -51,12 +51,24 @@ const POST = handler(async (req: NextRequest) => {
   });
 
   const admin = createSupabaseAdminClient();
+  let supabaseAuthDeleted = false;
   if (admin) {
-    await admin.auth.admin.deleteUser(user.id).catch(() => undefined);
+    const result = await admin.auth.admin.deleteUser(user.id).then(
+      () => true,
+      () => false
+    );
+    supabaseAuthDeleted = result;
   }
   await supabase.auth.signOut({ scope: "local" }).catch(() => undefined);
-  await audit({ userId: user.id, category: "ACCOUNT", action: "ACCOUNT.DELETED" });
-  return jsonOk({ ok: true });
+  await audit({
+    userId: user.id,
+    category: "ACCOUNT",
+    action: "ACCOUNT.DELETED",
+    detail: { supabaseAuthDeleted },
+  });
+  // Truthful response: local data is anonymised, but the caller learns whether
+  // the Supabase Auth user was actually removed.
+  return jsonOk({ ok: true, supabaseAuthDeleted });
 });
 
 export { POST };

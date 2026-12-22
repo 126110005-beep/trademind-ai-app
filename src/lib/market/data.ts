@@ -1,10 +1,14 @@
 import { prisma } from "@/lib/prisma";
 import { getEnv } from "@/lib/env";
+import { istShifted } from "@/lib/ist";
 import type { Candle } from "@/lib/engine/types";
 import { DEMO_INSTRUMENTS, demoInstrumentBySymbol, generateDemoCandles } from "./demo-data";
 import { demoInstrumentsInfo } from "./demo-data";
 import { fetchYahooCandles, fetchYahooQuoteCached, mapLimit } from "./yahoo";
 import type { InstrumentInfo, Quote } from "./types";
+
+export { getMarketStatus } from "./market-status";
+export type { MarketStatus } from "./market-status";
 
 /**
  * Market data service.
@@ -59,7 +63,7 @@ export function marketDataSourceText(): string {
  * weekday is expected; after that, today is expected.
  */
 function lastExpectedTradingDate(now = new Date()): string {
-  const ist = new Date(now.getTime() + (330 + now.getTimezoneOffset()) * 60000);
+  const ist = istShifted(now);
   const d = new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate()));
   const mins = ist.getUTCHours() * 60 + ist.getUTCMinutes();
   const dow = d.getUTCDay();
@@ -164,9 +168,13 @@ export function countMissingTradingDays(candles: Candle[]): number {
     if (dow !== 0 && dow !== 6) weekdays++;
     cur.setUTCDate(cur.getUTCDate() + 1);
   }
-  // Indian exchanges close ~14-15 days/year for holidays; more than that
-  // counts as a data gap worth surfacing.
-  const holidays = 15;
+  // Indian exchanges close ~14-15 days/year for holidays; the allowance scales
+  // with the range so a 5-year series of clean data is not flagged as gappy.
+  const spanYears = Math.max(
+    (last.getTime() - first.getTime()) / 86400000 / 365.25,
+    1 / 365.25
+  );
+  const holidays = Math.ceil(15 * spanYears);
   return Math.max(0, weekdays - candles.length - holidays);
 }
 
@@ -260,33 +268,6 @@ export async function getQuotes(symbols: string[]): Promise<Quote[]> {
     out.push(demoQuote(inst, last.close));
   }
   return out;
-}
-
-export type MarketStatus = {
-  state: "PRE_OPEN" | "OPEN" | "CLOSED" | "WEEKEND";
-  label: string;
-  nextChangeAt: string | null;
-  asOf: string;
-};
-
-/** NSE regular session: 09:15–15:30 IST, Mon–Fri. */
-export function getMarketStatus(now = new Date()): MarketStatus {
-  const ist = new Date(now.getTime() + (330 + now.getTimezoneOffset()) * 60000);
-  const dow = ist.getUTCDay();
-  const minutes = ist.getUTCHours() * 60 + ist.getUTCMinutes();
-  const day = ist.toISOString().slice(0, 10);
-  const mk = (mins: number) => {
-    const h = Math.floor(mins / 60);
-    const m = mins % 60;
-    return `${day}T${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00+05:30`;
-  };
-  if (dow === 0 || dow === 6) {
-    return { state: "WEEKEND", label: "Markets closed (weekend)", nextChangeAt: null, asOf: ist.toISOString() };
-  }
-  if (minutes < 540) return { state: "CLOSED", label: "Pre-market · opens 09:15 IST", nextChangeAt: mk(555), asOf: ist.toISOString() };
-  if (minutes < 555) return { state: "PRE_OPEN", label: "Pre-open session", nextChangeAt: mk(555), asOf: ist.toISOString() };
-  if (minutes < 930) return { state: "OPEN", label: "Markets open · closes 15:30 IST", nextChangeAt: mk(930), asOf: ist.toISOString() };
-  return { state: "CLOSED", label: "Markets closed · opens 09:15 IST", nextChangeAt: mk(555 + 1440), asOf: ist.toISOString() };
 }
 
 export const DEMO_INSTRUMENT_COUNT = DEMO_INSTRUMENTS.length;

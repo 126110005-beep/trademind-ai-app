@@ -6,7 +6,9 @@ import type { OrderStatus } from "@prisma/client";
  * audit entry at each call site. Terminal states are immutable.
  */
 const TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
-  PENDING_SUBMIT: ["SUBMITTED", "REJECTED", "FAILED"],
+  // PENDING_SUBMIT → CANCELLED: the API accepts cancels for this state and the
+  // order has not reached a broker yet, so cancelling is always safe.
+  PENDING_SUBMIT: ["SUBMITTED", "CANCELLED", "REJECTED", "FAILED"],
   // SUBMITTED → FILLED is legal: market orders can be accepted and filled in
   // one broker round-trip. SUBMITTED → CANCELLED covers instant cancels.
   SUBMITTED: ["ACCEPTED", "FILLED", "PARTIALLY_FILLED", "REJECTED", "FAILED", "CANCELLED"],

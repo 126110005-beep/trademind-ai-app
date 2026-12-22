@@ -1,7 +1,6 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
 import { toast } from "sonner";
 import { CheckCircle2, KeyRound, Link2Off, Lock, RefreshCw } from "lucide-react";
 import { api } from "@/lib/client/api";

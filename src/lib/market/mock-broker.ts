@@ -82,6 +82,10 @@ export class MockBroker implements BrokerAdapter {
     return null;
   }
 
+  async getOrderBook(): Promise<RemoteOrder[]> {
+    return []; // paper book state lives in our DB; nothing to adopt
+  }
+
   async getPositions(): Promise<RemotePosition[]> {
     return []; // positions are derived from our own paper ledger
   }

@@ -6,8 +6,8 @@ import { getEnv } from "@/lib/env";
  *
  * Demo mode (no SMTP_URL): emails are NOT sent. Verification and password
  * reset links are surfaced in the in-app "Demo inbox" (clearly labelled, at
- * /demo-inbox) and logged server-side. This keeps signup/verify/reset fully
- * functional with zero credentials.
+ * /demo-inbox) and logged server-side. Supabase Auth owns current signup,
+ * verification, and password recovery email flows.
  *
  * Real mode: set SMTP_URL to any SMTP server (e.g. Resend/SES/SMTP relay).
  * The nodemailer transport is created only when SMTP_URL is present.

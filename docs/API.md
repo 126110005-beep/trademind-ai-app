@@ -2,7 +2,7 @@
 
 All endpoints return JSON. Errors use `{ "error": { "code", "message", ... } }` with an HTTP
 status. Mutating requests require the CSRF double-submit header `x-csrf-token` matching the
-`tm_csrf` cookie, plus the session cookie. Caching is disabled on all API responses.
+`tm_csrf` cookie; authenticated endpoints also require a session. Caching is disabled on all API responses.
 
 Data provenance: every market-data response includes `source` (e.g. `DEMO_SIMULATED`) and `asOf`.
 
@@ -10,13 +10,13 @@ Data provenance: every market-data response includes `source` (e.g. `DEMO_SIMULA
 - `GET /api/health` — config validation, DB ping, market status, demo/live flags.
 
 ## Auth
-- `POST /api/auth/signup` `{email, password, name, acceptRisk:true}` → session; demo mode returns `verifyUrl`.
+- `POST /api/auth/signup` `{email, password, name, acceptRisk:true}` → account; returns whether email confirmation is required.
 - `POST /api/auth/login` `{email, password}` → session.
 - `POST /api/auth/logout`.
-- `POST /api/auth/verify-email` `{token}`.
-- `POST /api/auth/resend-verification` (rate limited 3/h).
-- `POST /api/auth/forgot-password` `{email}` → uniform response; demo mode returns `resetUrl`.
-- `POST /api/auth/reset-password` `{token, password}` — invalidates all sessions.
+- `POST /api/auth/resend-verification` `{email}` → uniform response (rate limited 3/h).
+- `POST /api/auth/forgot-password` `{email}` → uniform response; sends a recovery email when the account exists.
+- `POST /api/auth/reset-password` `{password}` — requires the recovery session established by the Supabase callback.
+- `GET /auth/callback?code=...` — exchanges the Supabase email-confirmation or recovery code, then redirects to the requested same-origin path.
 - `GET /api/auth/me` — current user.
 
 ## Onboarding / account
@@ -79,4 +79,4 @@ Config fields (all defaulted, see `src/lib/validation.ts`): `initialCapital`, `p
 - `GET /api/cron/tick` — `Authorization: Bearer $CRON_SECRET`. Fills pending paper limits, evaluates alerts, writes notifications.
 
 ## Demo inbox (DEMO_MODE only)
-- `GET /api/demo-inbox?email=` — pending token metadata (never the tokens themselves).
+- `GET /api/demo-inbox?email=` — signed-in users can view their own pending legacy-token metadata (never the tokens themselves).

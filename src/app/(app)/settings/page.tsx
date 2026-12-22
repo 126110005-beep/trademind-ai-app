@@ -6,7 +6,6 @@ import { toast } from "sonner";
 import { BellRing, Copy, Download, Moon, Send, ShieldAlert, Sun, Trash2 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/client/api";
-import { fmtDateTime } from "@/lib/utils";
 import { useTheme } from "@/components/theme";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -40,7 +39,7 @@ export default function SettingsPage() {
   const [deleteEmail, setDeleteEmail] = useState("");
   const [deletePassword, setDeletePassword] = useState("");
   const [deleteConfirm, setDeleteConfirm] = useState("");
-  const [riskVersion, setRiskVersion] = useState("2026-12-01");
+  const riskVersion = "2026-12-01";
   const [telegramChatId, setTelegramChatId] = useState<string | null>(null);
   const [emailAlerts, setEmailAlerts] = useState<boolean | null>(null);
   const tgValue = telegramChatId ?? notif.data?.telegramChatId ?? "";

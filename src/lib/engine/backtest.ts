@@ -48,7 +48,11 @@ function execute(opts: ExecOptions): {
     const c = candles[i];
     const sig = byIndex.get(i - 1); // signal from previous bar → execute now at open
 
-    if (sig && position) {
+    // Honour the signal SIDE. The strategy's internal in-position state can
+    // diverge from the executor (e.g. an entry skipped because one share is
+    // unaffordable) — without the side check a later SELL signal would open a
+    // long instead of closing nothing.
+    if (sig && position && sig.side === "SELL") {
       // EXIT at open with slippage (sell side: slip lowers proceeds)
       const execPrice = c.open * (1 - config.slippagePct / 100);
       const charges = computeCharges(execPrice, position.qty, "SELL", config);
@@ -74,7 +78,7 @@ function execute(opts: ExecOptions): {
         exitSignalValues: sig.values ?? {},
       });
       position = null;
-    } else if (sig && !position) {
+    } else if (sig && !position && sig.side === "BUY") {
       // ENTRY at open with slippage (buy side: slip raises cost)
       const execPrice = c.open * (1 + config.slippagePct / 100);
       const budget = cash * (config.positionSizePct / 100);

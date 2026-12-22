@@ -1,8 +1,5 @@
-import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { isDemoMode, getEnv } from "@/lib/env";
-import { upstoxAuthorizeUrl } from "@/lib/market/upstox";
-import { randomToken } from "@/lib/crypto";
 import { handler, jsonOk, requireUser } from "@/lib/http";
 
 export const runtime = "nodejs";
@@ -25,8 +22,8 @@ const GET = handler(async () => {
         }
       : null,
     upstoxConfigured: configured,
-    // In demo mode there is nothing to connect — explain instead of redirect.
-    authorizeUrl: configured && !isDemoMode() ? upstoxAuthorizeUrl(randomToken(12)) : null,
+    // The authorize URL is issued ONLY by POST /api/broker/upstox/authorize,
+    // which pairs it with an HttpOnly state cookie the callback verifies.
     permissions: [
       "Read market data (quotes, historical candles)",
       "Read portfolio (holdings, positions, funds)",

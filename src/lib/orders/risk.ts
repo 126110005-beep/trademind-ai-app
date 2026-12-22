@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { isLiveTradingEnabled } from "@/lib/env";
+import { istDateString } from "@/lib/ist";
 import { readDailyCounter } from "@/lib/rate-limit";
-import type { SessionUser } from "@/lib/auth/session";
 
 /**
  * Server-side risk gates. EVERY order (paper AND live) passes through all
@@ -73,8 +73,8 @@ export async function runRiskChecks(input: RiskCheckInput): Promise<RiskCheckRes
   });
 
   // 5. Daily loss limit: realised P&L booked today (from fills) minus today's charges.
-  const dayStart = new Date();
-  dayStart.setHours(0, 0, 0, 0);
+  // Day boundary is IST midnight — the trading calendar's timezone — not the host's.
+  const dayStart = new Date(`${istDateString()}T00:00:00+05:30`);
   const dayFills = await prisma.fill.findMany({
     where: { userId: input.userId, at: { gte: dayStart } },
     select: { realizedPnl: true, charges: true },
@@ -95,17 +95,18 @@ export async function runRiskChecks(input: RiskCheckInput): Promise<RiskCheckRes
   });
 
   // 7. Funds / position sanity (long-only: you cannot sell what you do not hold)
+  // Values are already net of resting (non-terminal) orders.
   if (input.side === "BUY") {
     checks.push({
       name: "sufficient_funds",
       ok: input.availableCash >= estimatedValue,
-      detail: `available ₹${Math.round(input.availableCash).toLocaleString("en-IN")}`,
+      detail: `available ₹${Math.round(input.availableCash).toLocaleString("en-IN")} (net of open buy orders)`,
     });
   } else {
     checks.push({
       name: "sufficient_holdings",
       ok: input.quantity <= input.availableQty,
-      detail: `selling ${input.quantity} vs holding ${input.availableQty}`,
+      detail: `selling ${input.quantity} vs holding ${input.availableQty} (net of open sell orders)`,
     });
   }
 

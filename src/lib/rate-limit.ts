@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { logger } from "@/lib/log";
+import { istDateString } from "@/lib/ist";
 
 /**
  * In-process sliding-window rate limiter.
@@ -57,7 +58,7 @@ export async function incrementDailyCounter(
   userId: string,
   kind: string
 ): Promise<number> {
-  const day = new Date().toISOString().slice(0, 10);
+  const day = istDateString(); // per-IST-day buckets, matching the trading calendar
   const key = `${kind}:${userId}:${day}`;
   try {
     const row = await prisma.dailyRateLimit.upsert({
@@ -76,7 +77,7 @@ export async function readDailyCounter(
   userId: string,
   kind: string
 ): Promise<number> {
-  const day = new Date().toISOString().slice(0, 10);
+  const day = istDateString(); // per-IST-day buckets, matching the trading calendar
   const row = await prisma.dailyRateLimit.findUnique({
     where: { key: `${kind}:${userId}:${day}` },
   });

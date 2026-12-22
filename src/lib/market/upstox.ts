@@ -1,7 +1,7 @@
 import { getEnv } from "@/lib/env";
 import { logger } from "@/lib/log";
 import type { Candle } from "@/lib/engine/types";
-import { getCandles, getInstruments, getQuotes } from "./data";
+import { getInstruments } from "./data";
 import type {
   BrokerAdapter,
   InstrumentInfo,
@@ -288,6 +288,44 @@ export class UpstoxAdapter implements BrokerAdapter {
       };
     } catch {
       return null;
+    }
+  }
+
+  async getOrderBook(): Promise<RemoteOrder[]> {
+    // GET /order/retrieve-all — used by the reconciler to match orders whose
+    // submission outcome was unknown. Re-verify against current docs before
+    // enabling LIVE trading (docs/ASSUMPTIONS.md).
+    try {
+      const data = await this.get<{ data?: Record<string, unknown>[] }>("/order/retrieve-all");
+      return (data.data ?? []).map((row) => {
+        const o = row as {
+          order_id?: string;
+          tradingsymbol?: string;
+          transaction_type?: string;
+          quantity?: number;
+          status?: string;
+          average_price?: number;
+          filled_quantity?: number;
+          status_message?: string;
+        };
+        const s = String(o.status ?? "");
+        return {
+          brokerOrderId: String(o.order_id ?? ""),
+          symbol: String(o.tradingsymbol ?? ""),
+          side: o.transaction_type === "SELL" ? "SELL" : "BUY",
+          quantity: Number(o.quantity ?? 0),
+          status:
+            s === "complete" ? "COMPLETE" :
+            s === "cancelled" ? "CANCELLED" :
+            s === "rejected" ? "REJECTED" :
+            s === "open" ? "OPEN" : "PENDING",
+          avgFillPrice: Number(o.average_price ?? 0) || undefined,
+          filledQty: Number(o.filled_quantity ?? 0) || undefined,
+          message: typeof o.status_message === "string" ? o.status_message : undefined,
+        } as RemoteOrder;
+      });
+    } catch {
+      return [];
     }
   }
 

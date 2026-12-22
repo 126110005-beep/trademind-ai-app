@@ -14,7 +14,7 @@ const POST = handler(async (req: NextRequest) => {
   await assertCsrf(req);
   const user = await getSessionUser();
   if (!user) throw new ApiError(401, "UNAUTHENTICATED", "Please sign in");
-  const body = await parseBody(req, riskAckSchema);
+  await parseBody(req, riskAckSchema);
   await prisma.user.update({
     where: { id: user.id },
     data: { riskAcknowledgedAt: new Date(), riskVersion: RISK_VERSION },
