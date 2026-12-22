@@ -12,8 +12,8 @@ export async function notificationSettingsPayload(userId: string) {
   return {
     telegramChatId: user?.telegramChatId ?? "",
     emailAlertsEnabled: user?.emailAlertsEnabled ?? true,
-    webhookToken: user?.webhookToken ?? "",
-    webhookUrl: user?.webhookToken ? `${appUrl}/api/webhooks/tradingview?token=${user.webhookToken}` : "",
+    webhookConfigured: Boolean(user?.webhookToken),
+    webhookUrl: `${appUrl}/api/webhooks/tradingview`,
     telegramConfigured: !!env.TELEGRAM_BOT_TOKEN,
     emailConfigured: !!env.SMTP_URL,
   };

@@ -83,7 +83,7 @@ model User {
   killSwitch          Boolean   @default(false) // global user-level kill switch
   telegramChatId      String    @default("") // optional Telegram alert chat
   emailAlertsEnabled  Boolean   @default(true) // email alerts when SMTP is configured
-  webhookToken        String?   @unique // per-user secret for the TradingView webhook
+  webhookToken        String?   @unique // SHA-256 hash of the per-user TradingView webhook secret
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
   deletedAt           DateTime?

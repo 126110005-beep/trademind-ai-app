@@ -21,10 +21,8 @@ function fail(status: number, code: string, message: string) {
 }
 
 /**
- * TradingView alert webhook. TradingView cannot send custom headers, so the
- * per-user token travels in the query string:
- *   POST /api/webhooks/tradingview?token=<user webhook token>
- * Alert message JSON: {"symbol":"RELIANCE","side":"BUY","quantity":5,"id":"{{timenum}}"}
+ * TradingView alert webhook. Put the per-user token in the JSON body because
+ * URL query strings are commonly retained in request logs.
  * Always places PAPER orders only; all normal risk checks apply.
  */
 export async function POST(req: NextRequest) {
@@ -38,12 +36,12 @@ export async function POST(req: NextRequest) {
       body = {};
     }
 
-    const token =
-      req.nextUrl.searchParams.get("token") ??
+    const bearerToken = req.headers.get("authorization")?.match(/^Bearer\s+(\S+)$/i)?.[1];
+    const token = bearerToken ??
       (typeof body.token === "string" ? body.token : typeof body.secret === "string" ? body.secret : "");
     if (!token || token.length < 10) return fail(401, "UNAUTHORIZED", "Missing webhook token");
 
-    const user = await prisma.user.findUnique({ where: { webhookToken: token } });
+    const user = await prisma.user.findUnique({ where: { webhookToken: hashToken(token) } });
     if (!user || user.deletedAt) return fail(401, "UNAUTHORIZED", "Invalid webhook token");
     if (!user.emailVerified) return fail(403, "EMAIL_UNVERIFIED", "Verify your email before using the webhook");
 

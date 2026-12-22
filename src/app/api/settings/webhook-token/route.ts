@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { randomToken } from "@/lib/crypto";
+import { hashToken, randomToken } from "@/lib/crypto";
 import { notificationSettingsPayload } from "@/lib/notification-settings";
 import { audit } from "@/lib/audit";
 import { assertCsrf, handler, jsonOk, requireUser } from "@/lib/http";
@@ -13,9 +13,9 @@ const POST = handler(async (req: NextRequest) => {
   await assertCsrf(req);
   const user = await requireUser();
   const token = `tmwh_${randomToken(24)}`;
-  await prisma.user.update({ where: { id: user.id }, data: { webhookToken: token } });
+  await prisma.user.update({ where: { id: user.id }, data: { webhookToken: hashToken(token) } });
   await audit({ userId: user.id, category: "ACCOUNT", action: "ACCOUNT.WEBHOOK_TOKEN_ROTATED" });
-  return jsonOk(await notificationSettingsPayload(user.id));
+  return jsonOk({ ...await notificationSettingsPayload(user.id), webhookToken: token });
 });
 
 export { POST };

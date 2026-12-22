@@ -74,6 +74,10 @@ Config fields (all defaulted, see `src/lib/validation.ts`): `initialCapital`, `p
 - `GET /api/alerts` · `POST /api/alerts {symbol, kind: PRICE_ABOVE|PRICE_BELOW|RSI_ABOVE|RSI_BELOW, threshold}` · `DELETE /api/alerts/:id`
 - `POST /api/notifications/read`
 - `GET /api/audit?category=&cursor=` — append-only trail (owner-scoped).
+- `POST /api/webhooks/tradingview` — accepts a token in the JSON `token` field or an
+  `Authorization: Bearer` header; query-string tokens are rejected. Generated tokens are
+  returned once and stored as SHA-256 hashes. TradingView alert messages must include the
+  generated token in their JSON body.
 
 ## Cron
 - `GET /api/cron/tick` — `Authorization: Bearer $CRON_SECRET`. Fills pending paper limits, evaluates alerts, writes notifications.
