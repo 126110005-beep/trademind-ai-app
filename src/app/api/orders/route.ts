@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { orderSchema } from "@/lib/validation";
+import { orderSchema, orderStatusFilterSchema } from "@/lib/validation";
 import { placeOrder, reconcileStuckOrders } from "@/lib/orders/service";
 import { audit } from "@/lib/audit";
 import { isLiveTradingEnabled } from "@/lib/env";
@@ -79,8 +79,9 @@ const GET = handler(async (req: NextRequest) => {
   // Resolve stuck transient orders before listing (best-effort).
   await reconcileStuckOrders(user.id).catch(() => undefined);
   const status = req.nextUrl.searchParams.get("status");
+  const statusFilter = status ? orderStatusFilterSchema.parse(status) : undefined;
   const orders = await prisma.order.findMany({
-    where: { userId: user.id, ...(status ? { status: status as never } : {}) },
+    where: { userId: user.id, ...(statusFilter ? { status: statusFilter } : {}) },
     orderBy: { createdAt: "desc" },
     take: 100,
     include: { fills: true },

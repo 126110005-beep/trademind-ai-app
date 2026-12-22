@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ArrowLeft, Check, Copy, FileDown, FileText, Printer, Share2, StepBack, StepForward } from "lucide-react";
@@ -15,7 +16,6 @@ import { Input } from "@/components/ui/input";
 import { ErrorState, Skeleton } from "@/components/ui/states";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { EquityChart, DrawdownChart, MonthlyHeatmap, SensitivityHeatmap } from "@/components/charts/results-charts";
 import { describeCondition } from "@/lib/engine/custom";
 import { replayEventsAt } from "@/lib/engine/replay";
 import type { BacktestResult } from "@/lib/engine/types";
@@ -42,6 +42,23 @@ interface ShareResponse {
   url: string | null;
   description?: string;
 }
+
+const EquityChart = dynamic(
+  () => import("@/components/charts/results-charts").then((mod) => mod.EquityChart),
+  { ssr: false }
+);
+const DrawdownChart = dynamic(
+  () => import("@/components/charts/results-charts").then((mod) => mod.DrawdownChart),
+  { ssr: false }
+);
+const MonthlyHeatmap = dynamic(
+  () => import("@/components/charts/results-charts").then((mod) => mod.MonthlyHeatmap),
+  { ssr: false }
+);
+const SensitivityHeatmap = dynamic(
+  () => import("@/components/charts/results-charts").then((mod) => mod.SensitivityHeatmap),
+  { ssr: false }
+);
 
 export function BacktestResultView({ runId }: { runId: string }) {
   const qc = useQueryClient();
