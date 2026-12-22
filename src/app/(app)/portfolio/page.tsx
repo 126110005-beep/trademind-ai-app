@@ -5,7 +5,8 @@ import { api } from "@/lib/client/api";
 import { fmtINR, fmtDateTime } from "@/lib/utils";
 import { Badge, PnlBadge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/states";
+import { Button } from "@/components/ui/button";
+import { EmptyState, ErrorState, Skeleton } from "@/components/ui/states";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ArrowDown, ArrowUp } from "lucide-react";
 
@@ -25,7 +26,7 @@ interface PortfolioResp {
 }
 
 export default function PortfolioPage() {
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ["portfolio"],
     queryFn: () => api<PortfolioResp>("/api/portfolio"),
     refetchInterval: 20_000,
@@ -33,7 +34,9 @@ export default function PortfolioPage() {
 
   const sectorTotal = data ? Object.values(data.sectorExposure).reduce((a, b) => a + b, 0) : 0;
 
-  if (isLoading) return <Skeleton className="h-[600px] w-full" />;
+  if (isLoading) return <div aria-busy="true" aria-label="Loading portfolio" className="space-y-4"><Skeleton className="h-8 w-40" /><Skeleton className="h-28 w-full" /><Skeleton className="h-64 w-full" /></div>;
+  if (isError) return <ErrorState title="Portfolio couldn’t load" description="Your paper account is unchanged. Check your connection and retry." action={<Button variant="outline" onClick={() => refetch()}>Retry</Button>} />;
+  if (!data) return <EmptyState title="Portfolio data is not available" description="Paper account values will appear here when available." />;
 
   return (
     <div className="space-y-5">
@@ -49,14 +52,14 @@ export default function PortfolioPage() {
 
       {/* Summary */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <Card><CardContent className="py-4"><p className="metric-label">Total value</p><p className="text-xl font-bold tabular">{fmtINR(data?.totalValue ?? 0)}</p></CardContent></Card>
-        <Card><CardContent className="py-4"><p className="metric-label">Cash available</p><p className="text-xl font-bold tabular">{fmtINR(data?.cash ?? 0)}</p></CardContent></Card>
-        <Card><CardContent className="py-4"><p className="metric-label">Invested value</p><p className="text-xl font-bold tabular">{fmtINR(data?.investedValue ?? 0)}</p></CardContent></Card>
+        <Card><CardContent className="py-4"><p className="metric-label">Total value</p><p className="text-xl font-bold tabular">{fmtINR(data.totalValue)}</p></CardContent></Card>
+        <Card><CardContent className="py-4"><p className="metric-label">Cash available</p><p className="text-xl font-bold tabular">{fmtINR(data.cash)}</p></CardContent></Card>
+        <Card><CardContent className="py-4"><p className="metric-label">Invested value</p><p className="text-xl font-bold tabular">{fmtINR(data.investedValue)}</p></CardContent></Card>
         <Card><CardContent className="py-4">
           <p className="metric-label">Unrealised / realised P&L</p>
           <div className="mt-1 flex gap-2">
-            <PnlBadge value={data?.unrealizedPnl ?? 0} format={(v) => fmtINR(v, true)} className="text-base" />
-            <PnlBadge value={data?.realizedPnl ?? 0} format={(v) => fmtINR(v, true)} className="text-base" />
+            <PnlBadge value={data.unrealizedPnl} format={(v) => fmtINR(v, true)} className="text-base" />
+            <PnlBadge value={data.realizedPnl} format={(v) => fmtINR(v, true)} className="text-base" />
           </div>
         </CardContent></Card>
       </div>

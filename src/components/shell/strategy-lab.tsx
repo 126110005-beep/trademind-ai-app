@@ -13,7 +13,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input, Label } from "@/components/ui/input";
-import { Skeleton } from "@/components/ui/states";
+import { EmptyState, ErrorState, Skeleton } from "@/components/ui/states";
 import { PriceChart, type ChartMarker } from "@/components/charts/price-chart";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
@@ -124,7 +124,7 @@ export function StrategyLabView({ strategyId }: { strategyId: string }) {
             <CardContent className="grid gap-4">
               <div className="grid gap-1.5">
                 <Label htmlFor="lab-symbol">Instrument</Label>
-                <Select value={symbol} onValueChange={setSymbol}>
+                <Select value={symbol} onValueChange={setSymbol} disabled={instruments.isLoading || instruments.isError}>
                   <SelectTrigger id="lab-symbol"><SelectValue /></SelectTrigger>
                   <SelectContent className="max-h-72">
                     {(instruments.data?.instruments ?? []).filter((i) => !i.isIndex).map((i) => (
@@ -133,6 +133,8 @@ export function StrategyLabView({ strategyId }: { strategyId: string }) {
                   </SelectContent>
                 </Select>
               </div>
+              {instruments.isLoading && <Skeleton className="h-10 w-full" />}
+              {instruments.isError && <ErrorState title="Instrument list unavailable" description="Retry to load the market instruments." action={<Button variant="outline" size="sm" onClick={() => instruments.refetch()}>Retry</Button>} />}
               {strategy.params.map((p) => (
                 <div key={p.key} className="grid gap-1">
                   <Label htmlFor={`p-${p.key}`} className="flex justify-between">
@@ -161,7 +163,7 @@ export function StrategyLabView({ strategyId }: { strategyId: string }) {
                   <p className="text-[10px] text-muted-foreground">{p.help} · range {p.min}–{p.max}</p>
                 </div>
               ))}
-              <Button onClick={() => run.mutate()} disabled={run.isPending || candles.isLoading}>
+              <Button onClick={() => run.mutate()} disabled={run.isPending || candles.isLoading || candles.isError || !candles.data?.candles.length}>
                 <Play className="h-4 w-4" aria-hidden /> {run.isPending ? "Running backtest…" : "Run backtest"}
               </Button>
               <p className="text-[10px] text-muted-foreground">
@@ -178,14 +180,18 @@ export function StrategyLabView({ strategyId }: { strategyId: string }) {
             <CardHeader className="flex-row items-center justify-between space-y-0">
               <CardTitle className="text-base">{symbol} · daily</CardTitle>
               <span className="text-xs text-muted-foreground">
-                {candles.data ? `${candles.data.candles.length} bars · ${candles.data.source}` : "loading…"}
+                {candles.data ? `${candles.data.candles.length} bars · ${candles.data.source}` : candles.isError ? "Data unavailable" : "Loading…"}
               </span>
             </CardHeader>
             <CardContent>
               {candles.isLoading ? (
                 <Skeleton className="h-[420px] w-full" />
+              ) : candles.isError ? (
+                <ErrorState title="Price history couldn’t load" description="Check the market data connection and retry." action={<Button variant="outline" size="sm" onClick={() => candles.refetch()}>Retry</Button>} />
+              ) : !candles.data?.candles.length ? (
+                <EmptyState title="No price history available" description="Choose another instrument or try again later." />
               ) : (
-                <PriceChart candles={candles.data?.candles ?? []} overlays={{ sma: false, ema: false, bollinger: false, rsi: false, macd: false }} markers={markers} height={420} />
+                <PriceChart candles={candles.data.candles} overlays={{ sma: false, ema: false, bollinger: false, rsi: false, macd: false }} markers={markers} height={420} />
               )}
               <p className="mt-2 text-xs text-muted-foreground">
                 Markers show the last {markers.length} signals from the current parameters (B = buy, S = sell), placed on the execution bar.

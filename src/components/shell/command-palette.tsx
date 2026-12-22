@@ -32,7 +32,7 @@ export function CommandPalette() {
     };
   }, []);
 
-  const { data } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ["instruments", "palette"],
     queryFn: () => api<{ instruments: InstrumentInfo[] }>("/api/instruments?limit=200"),
     enabled: open,
@@ -71,7 +71,7 @@ export function CommandPalette() {
     >
       <div className="flex items-center gap-2.5 border-b border-border/70 px-4">
         <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
-        <CommandInput placeholder="Search instruments or pages…" className="h-12" />
+        <CommandInput aria-label="Search instruments and pages" placeholder="Search instruments or pages…" className="h-12" />
       </div>
       <CommandList className="max-h-[360px]">
         <CommandEmpty>No results.</CommandEmpty>
@@ -95,6 +95,13 @@ export function CommandPalette() {
           </CommandGroup>
         )}
       </CommandList>
+      {isLoading && <p role="status" className="border-t border-border px-4 py-3 text-sm text-muted-foreground">Loading instruments…</p>}
+      {isError && (
+        <div role="alert" className="flex items-center justify-between gap-3 border-t border-border px-4 py-3 text-sm">
+          <span className="text-muted-foreground">Instrument search is unavailable.</span>
+          <button type="button" className="font-medium text-primary hover:underline" onClick={() => refetch()}>Retry</button>
+        </div>
+      )}
     </CommandDialog>
   );
 }

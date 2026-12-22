@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { CheckCircle2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardDescription } from "@/components/ui/card";
 import { api } from "@/lib/client/api";
 
 export default function VerifyEmailPage() {
@@ -49,7 +49,7 @@ export default function VerifyEmailPage() {
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Email verification</CardTitle>
+        <h1 className="text-lg font-semibold tracking-tight">Email verification</h1>
         <CardDescription>
           {state === "done"
             ? "Your email address is verified."
@@ -67,6 +67,7 @@ export default function VerifyEmailPage() {
               <Label htmlFor="verification-email">Email address</Label>
               <Input
                 id="verification-email"
+                name="email"
                 type="email"
                 autoComplete="email"
                 value={email}

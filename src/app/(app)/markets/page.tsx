@@ -6,14 +6,15 @@ import { useQuery } from "@tanstack/react-query";
 import { Search } from "lucide-react";
 import { api } from "@/lib/client/api";
 import { Badge, PnlBadge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Skeleton } from "@/components/ui/states";
+import { EmptyState, ErrorState, Skeleton } from "@/components/ui/states";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import type { InstrumentInfo, Quote } from "@/lib/market/types";
 
 export default function MarketsPage() {
   const [search, setSearch] = useState("");
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ["instruments", search],
     queryFn: () => api<{ instruments: InstrumentInfo[] }>(`/api/instruments?q=${encodeURIComponent(search)}&limit=120`),
   });
@@ -36,6 +37,8 @@ export default function MarketsPage() {
         <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
         <Input
           className="pl-9"
+          name="instrument-search"
+          autoComplete="off"
           placeholder="Search symbol or company…"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
@@ -44,8 +47,18 @@ export default function MarketsPage() {
       </div>
       {isLoading ? (
         <Skeleton className="h-96 w-full" />
+      ) : isError ? (
+        <ErrorState title="Instruments couldn’t load" description="Check your connection and retry the market search." action={<Button variant="outline" size="sm" onClick={() => refetch()}>Retry</Button>} />
+      ) : (data?.instruments.length ?? 0) === 0 ? (
+        <EmptyState title="No instruments found" description="Try another symbol or company name." />
       ) : (
         <div className="rounded-lg border bg-card">
+          {quotes.isError && (
+            <div className="border-b border-border p-3">
+              <ErrorState title="Live quotes unavailable" description="Instrument details are still available; quote values will return when the market data source responds." action={<Button variant="outline" size="sm" onClick={() => quotes.refetch()}>Retry quotes</Button>} />
+            </div>
+          )}
+          {quotes.isLoading && <p role="status" className="border-b border-border px-4 py-2 text-sm text-muted-foreground">Loading live quotes…</p>}
           <Table>
             <TableHeader>
               <TableRow>
@@ -70,7 +83,7 @@ export default function MarketsPage() {
                     <TableCell className="text-muted-foreground">{inst.name}</TableCell>
                     <TableCell className="text-muted-foreground">{inst.sector}</TableCell>
                     <TableCell className="text-right tabular">
-                      {q ? q.lastPrice.toLocaleString("en-IN", { minimumFractionDigits: 2 }) : "—"}
+                      {q ? q.lastPrice.toLocaleString("en-IN", { minimumFractionDigits: 2 }) : quotes.isLoading ? "Loading…" : "—"}
                     </TableCell>
                     <TableCell className="text-right">
                       {q ? <PnlBadge value={q.changePct} /> : <span className="text-muted-foreground">—</span>}

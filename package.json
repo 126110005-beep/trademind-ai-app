@@ -23,6 +23,8 @@
     "seed": "tsx prisma/seed.ts"
   },
   "dependencies": {
+    "@fontsource-variable/ibm-plex-sans": "^5.2.6",
+    "@fontsource/ibm-plex-mono": "^5.2.6",
     "@fontsource-variable/inter": "^5.2.5",
     "@prisma/client": "6.19.3",
     "@radix-ui/react-dialog": "^1.1.14",

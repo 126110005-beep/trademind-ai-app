@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input, Label } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Skeleton } from "@/components/ui/states";
+import { EmptyState, ErrorState, Skeleton } from "@/components/ui/states";
 
 interface EstimateResp {
   refPrice: number;
@@ -154,7 +154,7 @@ export function OrderTicketDialog({
               </div>
               <div className="grid gap-1.5">
                 <Label htmlFor="ot-qty">Quantity</Label>
-                <Input id="ot-qty" type="number" min={1} value={quantity} onChange={(e) => setQuantity(e.target.value)} />
+                <Input id="ot-qty" name="quantity" type="number" min={1} autoComplete="off" value={quantity} onChange={(e) => setQuantity(e.target.value)} />
               </div>
               <div className="grid gap-1.5">
                 <Label htmlFor="ot-type">Order type</Label>
@@ -179,13 +179,15 @@ export function OrderTicketDialog({
               {orderType === "LIMIT" && (
                 <div className="grid gap-1.5 col-span-2">
                   <Label htmlFor="ot-limit">Limit price (₹)</Label>
-                  <Input id="ot-limit" type="number" step="0.05" min={0.05} value={limitPrice} onChange={(e) => setLimitPrice(e.target.value)} />
+                  <Input id="ot-limit" name="limit-price" type="number" step="0.05" min={0.05} autoComplete="off" value={limitPrice} onChange={(e) => setLimitPrice(e.target.value)} />
                 </div>
               )}
             </div>
 
             {estBusy ? (
               <Skeleton className="h-32 w-full" />
+            ) : estimate.isError ? (
+              <ErrorState title="Order estimate unavailable" description="You can retry or continue with the paper order without seeing its estimated charges." action={<Button variant="outline" size="sm" onClick={() => estimate.refetch()}>Retry estimate</Button>} />
             ) : est ? (
               <div className="rounded-md border bg-secondary/40 p-3 text-sm">
                 <div className="flex justify-between"><span>Ref price</span><b className="tabular">{fmtINR(est.refPrice, true)}</b></div>
@@ -202,19 +204,21 @@ export function OrderTicketDialog({
                   available (paper): {fmtINR(est.availableCash)}. Position held: {est.positionQty}.
                 </p>
               </div>
-            ) : null}
+            ) : (
+              <EmptyState title="No estimate available" description="Check the order details and try again." />
+            )}
 
             {est?.warnings.map((w) => (
               <p key={w} className="flex gap-2 text-xs text-warning"><AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />{w}</p>
             ))}
 
             <label className="flex items-start gap-2 text-xs text-muted-foreground">
-              <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
-              <span>I have reviewed the estimated value, charges and risk warnings, and confirm I want to place this <b>{side}</b> order in <b>paper mode</b>.</span>
+              <input name="confirm-paper-order" type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
+              <span>{est ? "I have reviewed the estimated value, charges and risk warnings" : "I understand the estimate is unavailable"} and confirm I want to place this <b>{side}</b> order in <b>paper mode</b>.</span>
             </label>
 
             <div className="flex gap-2">
-              <Button className="flex-1" disabled={!confirmed || estBusy || qty < 1} onClick={() => place.mutate("PAPER")}>
+              <Button className="flex-1" disabled={!confirmed || estBusy || qty < 1 || place.isPending} onClick={() => place.mutate("PAPER")}>
                 {place.isPending ? "Submitting…" : "Confirm & place paper order"}
               </Button>
             </div>

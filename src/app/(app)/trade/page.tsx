@@ -23,15 +23,18 @@ function TradeInner() {
       <h1 className="text-2xl font-bold">Order ticket</h1>
       <div className="flex max-w-md gap-2">
         <input
+          name="symbol"
           value={symbol}
           onChange={(e) => setSymbol(e.target.value.toUpperCase())}
           onKeyDown={(e) => e.key === "Enter" && setCommitted(symbol.trim())}
           placeholder="Enter symbol, e.g. TCS"
-          className="h-9 flex-1 rounded-md border border-input bg-transparent px-3 text-sm"
+          autoComplete="off"
+          className="h-11 flex-1 rounded-md border border-input bg-transparent px-3 text-sm"
           aria-label="Instrument symbol"
         />
         <button
-          className="rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground"
+          type="button"
+          className="min-h-11 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
           onClick={() => setCommitted(symbol.trim())}
         >
           Load

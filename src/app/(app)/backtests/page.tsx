@@ -9,7 +9,7 @@ import { fmtDateTime } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { EmptyState, Skeleton } from "@/components/ui/states";
+import { EmptyState, ErrorState, Skeleton } from "@/components/ui/states";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 interface RunItem {
@@ -25,7 +25,7 @@ interface RunItem {
 const MAX_COMPARE = 4;
 
 export default function BacktestsPage() {
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ["backtest-list"],
     queryFn: () => api<{ runs: RunItem[] }>("/api/backtests/list"),
   });
@@ -65,6 +65,8 @@ export default function BacktestsPage() {
 
       {isLoading ? (
         <Skeleton className="h-64 w-full" />
+      ) : isError ? (
+        <ErrorState title="Backtests couldn’t load" description="Your saved runs are unchanged. Retry to load them." action={<Button variant="outline" onClick={() => refetch()}>Retry</Button>} />
       ) : (data?.runs.length ?? 0) === 0 ? (
         <EmptyState
           title="No backtests yet"

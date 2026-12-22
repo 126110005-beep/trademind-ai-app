@@ -9,7 +9,7 @@ import { api } from "@/lib/client/api";
 import { Badge, PnlBadge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/states";
+import { EmptyState, ErrorState, Skeleton } from "@/components/ui/states";
 import { PriceChart, type OverlayToggles } from "@/components/charts/price-chart";
 import { OrderTicketDialog } from "@/components/shell/order-ticket";
 import type { Candle } from "@/lib/engine/types";
@@ -33,7 +33,7 @@ export function InstrumentView({ symbol }: { symbol: string }) {
   const [overlays, setOverlays] = useState<OverlayToggles>({ sma: true, ema: false, bollinger: false, rsi: false, macd: false });
   const [ticketOpen, setTicketOpen] = useState(false);
 
-  const { data, isLoading, error } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: ["candles", symbol, timeframe],
     queryFn: () => api<CandlesResp>(`/api/candles/${encodeURIComponent(symbol)}?timeframe=${timeframe}`),
     refetchInterval: 30_000,
@@ -75,18 +75,14 @@ export function InstrumentView({ symbol }: { symbol: string }) {
     return { last, ret52w: ret, hi52w: hi, lo52w: lo, avgVol, bars: cs.length };
   }, [data]);
 
-  if (isLoading) return <Skeleton className="h-[560px] w-full" />;
+  if (isLoading) return <div aria-busy="true" aria-label="Loading instrument" className="space-y-4"><Skeleton className="h-10 w-64" /><Skeleton className="h-24 w-full" /><Skeleton className="h-[420px] w-full" /></div>;
   if (error || !data) {
     return (
-      <Card>
-        <CardContent className="py-12 text-center">
-          <p className="font-medium">Instrument not found</p>
-          <p className="mt-1 text-sm text-muted-foreground">{(error as Error)?.message ?? "Unknown symbol"}</p>
-          <Button variant="outline" className="mt-4" onClick={() => router.push("/markets")}>
-            <ArrowLeft className="h-4 w-4" aria-hidden /> Back to markets
-          </Button>
-        </CardContent>
-      </Card>
+      <ErrorState
+        title="Instrument details couldn’t load"
+        description={error instanceof Error ? error.message : "Check the symbol and try again."}
+        action={<div className="flex gap-2"><Button variant="outline" onClick={() => refetch()}>Retry</Button><Button variant="ghost" onClick={() => router.push("/markets")}><ArrowLeft className="h-4 w-4" aria-hidden /> Back to markets</Button></div>}
+      />
     );
   }
 
@@ -122,18 +118,23 @@ export function InstrumentView({ symbol }: { symbol: string }) {
       </div>
 
       {/* Quote strip */}
-      <div className="flex flex-wrap items-baseline gap-4 rounded-lg border bg-card p-4 shadow-card">
+      {quote.isError && (
+        <ErrorState title="Live quote unavailable" description="Chart history is available; retry to refresh the current quote." action={<Button variant="outline" size="sm" onClick={() => quote.refetch()}>Retry quote</Button>} />
+      )}
+      {watchlists.isError && <p role="alert" className="text-sm text-danger">Watchlists couldn’t load. The instrument page is still available.</p>}
+
+      <div className="flex flex-wrap items-baseline gap-4 rounded-lg border border-border bg-card p-4 shadow-sm">
         <span className="text-3xl font-bold tabular">
           {q ? q.lastPrice.toLocaleString("en-IN", { minimumFractionDigits: 2 }) : "—"}
         </span>
         {q && <PnlBadge value={q.changePct} format={(v) => `${v >= 0 ? "+" : ""}${v.toFixed(2)}% (${q.change >= 0 ? "+" : ""}${q.change.toFixed(2)})`} className="text-base" />}
-        <div className="grid grid-cols-4 gap-4 text-sm text-muted-foreground">
+        <div className="grid grid-cols-2 gap-3 text-sm text-muted-foreground sm:grid-cols-4 sm:gap-4">
           <span>Open: <b className="text-foreground tabular">{q?.dayOpen?.toFixed(2) ?? "—"}</b></span>
           <span>High: <b className="text-foreground tabular">{q?.dayHigh?.toFixed(2) ?? "—"}</b></span>
           <span>Low: <b className="text-foreground tabular">{q?.dayLow?.toFixed(2) ?? "—"}</b></span>
           <span>Vol: <b className="text-foreground tabular">{q?.volume?.toLocaleString("en-IN") ?? "—"}</b></span>
         </div>
-        <span className="ml-auto text-[10px] text-muted-foreground">
+        <span className="ml-auto text-xs text-muted-foreground">
           Source: {data.source} · {new Date(data.asOf).toLocaleString("en-IN")}
         </span>
       </div>
@@ -176,7 +177,11 @@ export function InstrumentView({ symbol }: { symbol: string }) {
           </div>
         </CardHeader>
         <CardContent>
-          <PriceChart candles={data.candles} overlays={overlays} height={420} />
+          {data.candles.length === 0 ? (
+            <EmptyState title="No price history available" description="There are no candles for this symbol and timeframe." />
+          ) : (
+            <PriceChart candles={data.candles} overlays={overlays} height={420} />
+          )}
         </CardContent>
       </Card>
 

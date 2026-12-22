@@ -34,7 +34,8 @@ const config: Config = {
         "2xl": "calc(var(--radius) + 0.65rem)",
       },
       fontFamily: {
-        sans: ["'Inter Variable'", "Inter", "system-ui", "sans-serif"],
+        sans: ["'IBM Plex Sans Variable'", "'IBM Plex Sans'", "system-ui", "sans-serif"],
+        mono: ["'IBM Plex Mono'", "ui-monospace", "monospace"],
       },
       boxShadow: {
         card: "0 1px 2px rgb(15 23 42 / 0.04), 0 8px 24px -12px rgb(15 23 42 / 0.12)",

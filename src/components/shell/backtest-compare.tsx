@@ -8,7 +8,7 @@ import { fmtINR, fmtNum, fmtDate } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/states";
+import { ErrorState, Skeleton } from "@/components/ui/states";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { EquityCompareChart } from "@/components/charts/results-charts";
 import type { BacktestMetrics, BacktestResult } from "@/lib/engine/types";
@@ -56,7 +56,7 @@ function bestIds(runs: { run: { id: string; result: BacktestResult } }[], key: k
 }
 
 export function BacktestCompareView({ ids }: { ids: string[] }) {
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ["backtest-compare", ids.join(",")],
     queryFn: () => Promise.all(ids.map((id) => api<RunResp>(`/api/backtests/${id}`))),
     enabled: ids.length > 0,
@@ -93,8 +93,10 @@ export function BacktestCompareView({ ids }: { ids: string[] }) {
 
       {isLoading ? (
         <Skeleton className="h-[520px] w-full" />
+      ) : isError ? (
+        <ErrorState title="Selected backtests couldn’t load" description="Your saved runs are unchanged. Retry the comparison." action={<Button variant="outline" onClick={() => refetch()}>Retry</Button>} />
       ) : runs.length === 0 ? (
-        <p className="py-12 text-center text-muted-foreground">Could not load the selected backtests.</p>
+        <ErrorState title="No selected runs are available" description="Return to Backtests and choose runs that still exist." action={<Link href="/backtests"><Button variant="outline">Back to backtests</Button></Link>} />
       ) : (
         <>
           <Card>

@@ -11,7 +11,7 @@ import { Badge, PnlBadge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { EmptyState, Skeleton } from "@/components/ui/states";
+import { EmptyState, ErrorState, Skeleton } from "@/components/ui/states";
 import { LineChart, Line, ResponsiveContainer, YAxis, Tooltip as RTooltip } from "recharts";
 
 const INDEX_NAMES: Record<string, string> = {
@@ -76,15 +76,28 @@ export default function DashboardPage() {
             {status.data.market.state === "OPEN" && <span className="h-1.5 w-1.5 animate-pulse-soft rounded-full bg-success" aria-hidden />}
             {status.data.market.label}
           </Badge>
+        ) : status.isError ? (
+          <Badge variant="danger">Market status unavailable</Badge>
         ) : (
           <Skeleton className="h-6 w-40" />
         )}
-        <Badge variant="secondary" className="ml-auto">
-          Real NSE data via Yahoo Finance · refreshed {fmtDateTime(new Date())}
+        <Badge variant="secondary" className="ml-auto max-w-full truncate">
+          NSE data · refreshed {fmtDateTime(new Date())}
         </Badge>
       </div>
 
       {/* Index cards */}
+      {indices.isLoading ? (
+        <div className="grid gap-4 sm:grid-cols-3">
+          <Card><CardContent className="py-6"><Skeleton className="h-24 w-full" /></CardContent></Card>
+          <Card><CardContent className="py-6"><Skeleton className="h-24 w-full" /></CardContent></Card>
+          <Card><CardContent className="py-6"><Skeleton className="h-24 w-full" /></CardContent></Card>
+        </div>
+      ) : indices.isError ? (
+        <ErrorState title="Market indices are unavailable" description="Check the market data connection and try again." action={<Button variant="outline" size="sm" onClick={() => indices.refetch()}>Retry</Button>} />
+      ) : !indices.data?.indices.length ? (
+        <EmptyState title="No index data right now" description="Market indices will appear when fresh data is available." />
+      ) : (
       <div className="grid gap-4 sm:grid-cols-3">
         {(indices.data?.indices ?? Array(3).fill(null)).map((idx, i) =>
           idx ? (
@@ -105,7 +118,7 @@ export default function DashboardPage() {
                       <Line
                         type="monotone"
                         dataKey="v"
-                        stroke={idx.sparkline[0].close <= idx.sparkline[idx.sparkline.length - 1].close ? "hsl(var(--up))" : "hsl(var(--down))"}
+                        stroke={idx.sparkline.length > 1 && idx.sparkline[0].close > idx.sparkline[idx.sparkline.length - 1].close ? "hsl(var(--down))" : "hsl(var(--up))"}
                         dot={false}
                         strokeWidth={1.5}
                       />
@@ -120,6 +133,7 @@ export default function DashboardPage() {
           )
         )}
       </div>
+      )}
 
       <div className="grid gap-6 lg:grid-cols-2">
         {/* Watchlist */}
@@ -131,6 +145,8 @@ export default function DashboardPage() {
           <CardContent className="space-y-3">
             <div className="flex gap-2">
               <Input
+                name="watchlist-symbol"
+                autoComplete="off"
                 placeholder="Add symbol, e.g. INFY"
                 value={newSymbol}
                 onChange={(e) => setNewSymbol(e.target.value)}
@@ -141,6 +157,8 @@ export default function DashboardPage() {
             </div>
             {watchlists.isLoading ? (
               <Skeleton className="h-32 w-full" />
+            ) : watchlists.isError ? (
+              <ErrorState title="Watchlist couldn’t load" description="Your symbols are unchanged. Retry to refresh them." action={<Button variant="outline" size="sm" onClick={() => watchlists.refetch()}>Retry</Button>} />
             ) : !primaryList || primaryList.items.length === 0 ? (
               <EmptyState title="Your watchlist is empty" description="Add symbols above or search the market explorer." />
             ) : (
@@ -180,14 +198,17 @@ export default function DashboardPage() {
               <p className="mb-2 flex items-center gap-1 text-xs font-semibold text-success"><ArrowUp className="h-3 w-3" aria-hidden /> Gainers</p>
               {movers.isLoading ? (
                 <Skeleton className="h-28 w-full" />
+              ) : movers.isError ? (
+                <ErrorState title="Market movers unavailable" description="Try again when quote data is available." action={<Button variant="outline" size="sm" onClick={() => movers.refetch()}>Retry</Button>} />
               ) : (
                 <ul className="space-y-1.5">
-                  {movers.data?.gainers.map((m) => (
+                  {(movers.data?.gainers ?? []).map((m) => (
                     <li key={m.symbol} className="flex items-center justify-between text-sm">
                       <Link href={`/markets/${m.symbol}`} className="hover:text-primary">{m.symbol}</Link>
                       <PnlBadge value={m.changePct} />
                     </li>
                   ))}
+                  {movers.data?.gainers.length === 0 && <li className="text-sm text-muted-foreground">No gainers reported.</li>}
                 </ul>
               )}
             </div>
@@ -195,14 +216,17 @@ export default function DashboardPage() {
               <p className="mb-2 flex items-center gap-1 text-xs font-semibold text-danger"><ArrowDown className="h-3 w-3" aria-hidden /> Losers</p>
               {movers.isLoading ? (
                 <Skeleton className="h-28 w-full" />
+              ) : movers.isError ? (
+                <ErrorState title="Market movers unavailable" description="Try again when quote data is available." action={<Button variant="outline" size="sm" onClick={() => movers.refetch()}>Retry</Button>} />
               ) : (
                 <ul className="space-y-1.5">
-                  {movers.data?.losers.map((m) => (
+                  {(movers.data?.losers ?? []).map((m) => (
                     <li key={m.symbol} className="flex items-center justify-between text-sm">
                       <Link href={`/markets/${m.symbol}`} className="hover:text-primary">{m.symbol}</Link>
                       <PnlBadge value={m.changePct} />
                     </li>
                   ))}
+                  {movers.data?.losers.length === 0 && <li className="text-sm text-muted-foreground">No decliners reported.</li>}
                 </ul>
               )}
             </div>
@@ -218,7 +242,9 @@ export default function DashboardPage() {
           <CardContent>
             {portfolio.isLoading ? (
               <Skeleton className="h-20 w-full" />
-            ) : (
+            ) : portfolio.isError ? (
+              <ErrorState title="Portfolio unavailable" description="Your paper account is unchanged. Retry to refresh its values." action={<Button variant="outline" size="sm" onClick={() => portfolio.refetch()}>Retry</Button>} />
+            ) : portfolio.data ? (
               <div className="grid grid-cols-3 gap-4">
                 <div>
                   <p className="metric-label">Total value</p>
@@ -237,8 +263,10 @@ export default function DashboardPage() {
                   />
                 </div>
               </div>
+            ) : (
+              <EmptyState title="Portfolio data is not available" description="Paper account values will appear here when available." />
             )}
-            <p className="mt-3 text-[10px] text-muted-foreground">Paper account · paper cash · not real money</p>
+            <p className="mt-3 text-xs text-muted-foreground">Paper account · simulated funds · not real money</p>
           </CardContent>
         </Card>
 
@@ -251,6 +279,8 @@ export default function DashboardPage() {
           <CardContent>
             {backtests.isLoading ? (
               <Skeleton className="h-20 w-full" />
+            ) : backtests.isError ? (
+              <ErrorState title="Backtests unavailable" description="Your saved runs are unchanged. Retry to load them." action={<Button variant="outline" size="sm" onClick={() => backtests.refetch()}>Retry</Button>} />
             ) : (backtests.data?.runs.length ?? 0) === 0 ? (
               <EmptyState
                 title="No backtests yet"
@@ -272,6 +302,11 @@ export default function DashboardPage() {
                 <Link href="/alerts" className="underline">
                   {alerts.data.alerts.filter((a) => a.status === "TRIGGERED").length} alert(s) triggered — view
                 </Link>
+              </div>
+            )}
+            {alerts.isError && (
+              <div className="mt-3">
+                <ErrorState title="Alerts couldn’t load" description="Your alerts are unchanged. Retry to refresh them." action={<Button variant="outline" size="sm" onClick={() => alerts.refetch()}>Retry</Button>} />
               </div>
             )}
           </CardContent>

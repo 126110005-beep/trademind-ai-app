@@ -22,9 +22,11 @@ import type { InstrumentInfo } from "@/lib/market/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input, Label } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
+import { EmptyState, ErrorState, Skeleton } from "@/components/ui/states";
 
 const OPERAND_LABELS: Record<OperandKind, string> = {
   PRICE: "Price (close)",
@@ -171,6 +173,7 @@ export function StrategyBuilder() {
   const [name, setName] = useState("My strategy");
   const [symbol, setSymbol] = useState("RELIANCE");
   const [rules, setRules] = useState<CustomRules>(defaultCustomRules());
+  const [deleteTarget, setDeleteTarget] = useState<SavedStrategyItem | null>(null);
 
   const instruments = useQuery({
     queryKey: ["instruments-all"],
@@ -222,6 +225,7 @@ export function StrategyBuilder() {
     mutationFn: (id: string) => api(`/api/strategies/${id}`, { method: "DELETE" }),
     onSuccess: () => {
       toast.success("Saved strategy deleted");
+      setDeleteTarget(null);
       qc.invalidateQueries({ queryKey: ["saved-strategies"] });
     },
     onError: (e: Error) => toast.error(e.message),
@@ -277,7 +281,7 @@ export function StrategyBuilder() {
               </div>
               <div className="grid gap-1.5">
                 <Label htmlFor="b-symbol">Instrument (NSE)</Label>
-                <Select value={symbol} onValueChange={setSymbol}>
+                <Select value={symbol} onValueChange={setSymbol} disabled={instruments.isLoading || instruments.isError}>
                   <SelectTrigger id="b-symbol"><SelectValue /></SelectTrigger>
                   <SelectContent className="max-h-72">
                     {(instruments.data?.instruments ?? []).filter((i) => !i.isIndex).map((i) => (
@@ -286,6 +290,8 @@ export function StrategyBuilder() {
                   </SelectContent>
                 </Select>
               </div>
+              {instruments.isLoading && <Skeleton className="h-10 w-full sm:col-span-2" />}
+              {instruments.isError && <div className="sm:col-span-2"><ErrorState title="Instrument list unavailable" description="Retry to load the market instruments." action={<Button variant="outline" size="sm" onClick={() => instruments.refetch()}>Retry</Button>} /></div>}
             </CardContent>
           </Card>
 
@@ -381,8 +387,12 @@ export function StrategyBuilder() {
               <p className="text-xs text-muted-foreground">Load, delete, or turn on daily auto paper trading.</p>
             </CardHeader>
             <CardContent className="space-y-2.5">
-              {(saved.data?.strategies.length ?? 0) === 0 ? (
-                <p className="text-sm text-muted-foreground">No saved strategies yet. Save one above to turn on auto paper trading or share it later.</p>
+              {saved.isLoading ? (
+                <Skeleton className="h-28 w-full" />
+              ) : saved.isError ? (
+                <ErrorState title="Saved strategies couldn’t load" description="Your saved strategies are unchanged. Retry to load them." action={<Button variant="outline" size="sm" onClick={() => saved.refetch()}>Retry</Button>} />
+              ) : (saved.data?.strategies.length ?? 0) === 0 ? (
+                <EmptyState title="No saved strategies yet" description="Save a strategy above to turn on auto paper trading or share it later." />
               ) : (
                 saved.data!.strategies.map((s) => (
                   <div key={s.id} className="rounded-lg border p-3">
@@ -411,7 +421,7 @@ export function StrategyBuilder() {
                         variant="ghost"
                         size="sm"
                         className="h-7 text-xs text-danger hover:text-danger"
-                        onClick={() => remove.mutate(s.id)}
+                        onClick={() => setDeleteTarget(s)}
                       >
                         <Trash2 className="h-3.5 w-3.5" aria-hidden /> Delete
                       </Button>
@@ -423,6 +433,33 @@ export function StrategyBuilder() {
           </Card>
         </div>
       </div>
+      <Dialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete saved strategy?</DialogTitle>
+            <DialogDescription>
+              “{deleteTarget?.name}” will be removed. This can’t be undone and will stop its auto paper schedule.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => setDeleteTarget(null)} disabled={remove.isPending}>Keep strategy</Button>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                if (deleteTarget) remove.mutate(deleteTarget.id);
+              }}
+              disabled={!deleteTarget || remove.isPending}
+            >
+              {remove.isPending ? "Deleting…" : "Delete strategy"}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
