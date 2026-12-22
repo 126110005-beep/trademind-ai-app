@@ -3,7 +3,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, ArrowLeft, Check, Copy, FileDown, FileText, Printer, Share2 } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Check, Copy, FileDown, FileText, Printer, Share2, StepBack, StepForward } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/lib/client/api";
 import { downloadCsv, downloadText } from "@/lib/client/download";
@@ -17,6 +17,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { EquityChart, DrawdownChart, MonthlyHeatmap, SensitivityHeatmap } from "@/components/charts/results-charts";
 import { describeCondition } from "@/lib/engine/custom";
+import { replayEventsAt } from "@/lib/engine/replay";
 import type { BacktestResult } from "@/lib/engine/types";
 
 /** Percent formatter for values already expressed in percent. */
@@ -270,12 +271,17 @@ export function BacktestResultView({ runId }: { runId: string }) {
 
       <Tabs defaultValue="trades">
         <TabsList>
+          <TabsTrigger value="replay">Replay</TabsTrigger>
           <TabsTrigger value="trades">Trades ({r.trades.length})</TabsTrigger>
           <TabsTrigger value="assumptions">Assumptions</TabsTrigger>
           {r.split && <TabsTrigger value="split">Train / test</TabsTrigger>}
           {r.walkForward.length > 0 && <TabsTrigger value="wf">Walk-forward</TabsTrigger>}
           {r.sensitivity && <TabsTrigger value="sens">Sensitivity</TabsTrigger>}
         </TabsList>
+
+        <TabsContent value="replay">
+          <BacktestReplay result={r} />
+        </TabsContent>
 
         <TabsContent value="trades">
           <Card>
@@ -416,6 +422,92 @@ export function BacktestResultView({ runId }: { runId: string }) {
           </TabsContent>
         )}
       </Tabs>
+    </div>
+  );
+}
+
+function BacktestReplay({ result }: { result: BacktestResult }) {
+  const [index, setIndex] = useState(0);
+  const points = result.equityCurve;
+  const point = points[index];
+  if (!point) {
+    return <Card><CardContent className="py-5 text-sm text-muted-foreground">This backtest has no daily replay points.</CardContent></Card>;
+  }
+
+  const events = replayEventsAt(point.ts, result.trades);
+  const date = fmtDate(point.ts);
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base">Daily backtest replay</CardTitle>
+        <p className="text-sm text-muted-foreground">
+          Step through the saved equity curve and inspect recorded trade events. This does not reconstruct intraday prices or candle paths.
+        </p>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <EquityChart points={points.slice(0, index + 1)} height={240} />
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" size="sm" disabled={index === 0} onClick={() => setIndex((current) => Math.max(0, current - 1))}>
+            <StepBack className="h-4 w-4" aria-hidden /> Previous day
+          </Button>
+          <Button variant="outline" size="sm" disabled={index === points.length - 1} onClick={() => setIndex((current) => Math.min(points.length - 1, current + 1))}>
+            Next day <StepForward className="h-4 w-4" aria-hidden />
+          </Button>
+          <span className="ml-auto text-sm font-medium tabular">{date} · {index + 1} / {points.length}</span>
+        </div>
+        <label className="grid gap-1 text-xs text-muted-foreground">
+          Replay day
+          <input
+            type="range"
+            min={0}
+            max={points.length - 1}
+            value={index}
+            aria-label="Replay day"
+            onChange={(event) => setIndex(Number(event.target.value))}
+          />
+        </label>
+        <div className="grid gap-3 sm:grid-cols-4" aria-live="polite">
+          <Metric label="Strategy equity" value={fmtINR(point.equity)} />
+          <Metric label="NIFTY 50 baseline" value={fmtINR(point.benchmark)} />
+          <Metric label="Drawdown" value={pct(point.drawdownPct * 100)} />
+          <Metric label="Exposure" value={pct(point.exposure * 100)} />
+        </div>
+        <div className="grid gap-3 md:grid-cols-2">
+          <ReplayEvents title={`Entries · ${events.entries.length}`} trades={events.entries} reason="entryReason" />
+          <ReplayEvents title={`Exits · ${events.exits.length}`} trades={events.exits} reason="exitReason" />
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Historical simulation only. Recorded daily values do not show the path within a day and do not predict future results.
+        </p>
+      </CardContent>
+    </Card>
+  );
+}
+
+function ReplayEvents({
+  title,
+  trades,
+  reason,
+}: {
+  title: string;
+  trades: BacktestResult["trades"];
+  reason: "entryReason" | "exitReason";
+}) {
+  return (
+    <div className="rounded-xl border p-3">
+      <h3 className="text-sm font-semibold">{title}</h3>
+      {trades.length === 0 ? (
+        <p className="mt-2 text-xs text-muted-foreground">No trade event on this day.</p>
+      ) : (
+        <ul className="mt-2 space-y-2 text-xs">
+          {trades.map((trade, tradeIndex) => (
+            <li key={`${trade.entryTs}-${tradeIndex}`} className="leading-relaxed">
+              <span className="font-medium">{trade.qty} shares</span> · {fmtINR(reason === "entryReason" ? trade.entryPrice : trade.exitPrice, true)} · {trade[reason]}
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
-  Bell, BookOpen, ChartCandlestick, CircleUser, FlaskConical, Globe,
+  Bell, BookOpen, Calculator, ChartCandlestick, CircleUser, FlaskConical, Globe,
   LayoutDashboard, LineChart, LogOut, Menu, Moon, Search, Settings,
   ShieldAlert, Sun, Wallet, X,
 } from "lucide-react";
@@ -26,6 +26,9 @@ const NAV = [
   { href: "/lab", label: "Strategy Lab", icon: FlaskConical },
   { href: "/backtests", label: "Backtests", icon: LineChart },
   { href: "/portfolio", label: "Portfolio", icon: Wallet },
+  { href: "/risk-calculator", label: "Risk Calculator", icon: Calculator },
+  { href: "/screener", label: "Screener", icon: Search },
+  { href: "/journal", label: "Paper Journal", icon: BookOpen },
   { href: "/alerts", label: "Alerts", icon: Bell },
   { href: "/audit", label: "Audit Log", icon: ShieldAlert },
   { href: "/broker", label: "Broker", icon: BookOpen },
