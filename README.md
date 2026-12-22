@@ -42,9 +42,9 @@ npm run test:e2e     # 40-check end-to-end journey against a running dev server
 | **Backend** | Next.js route handlers, Zod validation everywhere, CSRF double-submit + same-origin checks, in-process rate limiting, structured logs with secret redaction, security headers. |
 | **Data** | Prisma + SQLite locally. Ownership checked server-side on **every** query. Postgres (Supabase) ready — same schema, see DEPLOY.md. |
 | **Auth** | Supabase Auth for signup, sign-in, email confirmation, and password recovery; users are mirrored into the local database. Bcrypt is retained for legacy-account migration. |
-| **Market data** | Yahoo Finance is the default (`YAHOO_LIVE`); `DATA_SOURCE=demo` uses seeded `DEMO_SIMULATED` data. `BrokerAdapter` supports paper execution and the Upstox v2 OAuth/REST integration. |
-| **Backtest engine** | Pure TypeScript module (`src/lib/engine`) with **no access to order execution**. No look-ahead (signals on bar i, execution at bar i+1 open), Indian charges (brokerage, STT, exchange, SEBI, GST, stamp duty), slippage, train/test split, walk-forward, parameter-sensitivity heatmap, overfitting warnings. |
-| **Orders** | Durable state machine + idempotency keys, risk gates (kill switch, max order value, max exposure, daily loss, order-rate), truthful broker-failure handling with reconciliation before any retry. |
+| **Market data** | Yahoo Finance is the default (`YAHOO_LIVE`); `DATA_SOURCE=demo` uses seeded `DEMO_SIMULATED` data. The technical screener and cross-symbol robustness report accept user-supplied CSV and process it in-browser without uploading it. `BrokerAdapter` supports paper execution and the Upstox v2 OAuth/REST integration. |
+| **Backtest engine** | Pure TypeScript module (`src/lib/engine`) with **no access to order execution**. No look-ahead (signals on bar i, execution at bar i+1 open), Indian charges (brokerage, STT, exchange, SEBI, GST, stamp duty), slippage, train/test split, walk-forward, parameter-sensitivity heatmap, overfitting warnings, and a daily equity-curve replay with recorded entry/exit rationale. |
+| **Orders** | Durable state machine + idempotency keys, risk gates (kill switch, max order value, max exposure, daily loss, order-rate), truthful broker-failure handling with reconciliation before any retry. The paper position-size calculator uses user-entered values; a paper-fill journal stores notes in per-user browser storage only. Both are research tools, not advice. |
 | **Audit** | Append-only `AuditLog` (no update/delete code paths). Consent, orders, broker responses, risk triggers, cancellations — never secrets. |
 
 ## The five strategies (all explained in plain English in-app)
@@ -61,7 +61,8 @@ npm run test:e2e     # 40-check end-to-end journey against a running dev server
 src/
   app/                     pages + API route handlers
     (auth)/                login / signup / verify / reset
-    (app)/                 dashboard, markets, lab, backtests, portfolio, trade,
+    (app)/                 dashboard, markets, lab, backtests, portfolio, risk-calculator,
+                           screener, journal, trade,
                            broker, audit, alerts, settings, onboarding
     api/                   REST API (auth, market data, watchlists, backtests,
                            orders, portfolio, risk, broker, alerts, audit, cron)
