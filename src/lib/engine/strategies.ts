@@ -1,5 +1,5 @@
 import { bollinger, donchian, momentum, rsi, sma } from "./indicators";
-import type { Candle, RawSignal, StrategyDef } from "./types";
+import type { RawSignal, StrategyDef } from "./types";
 
 /**
  * The five transparent strategies. Every signal carries a plain-English

@@ -1,4 +1,3 @@
-import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { isDemoMode } from "@/lib/env";
 import { getQuotes, getMarketStatus } from "@/lib/market/data";

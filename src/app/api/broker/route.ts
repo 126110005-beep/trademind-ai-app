@@ -1,4 +1,3 @@
-import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { isDemoMode, getEnv } from "@/lib/env";
 import { handler, jsonOk, requireUser } from "@/lib/http";

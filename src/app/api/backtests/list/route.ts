@@ -1,6 +1,5 @@
-import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { assertCsrf, handler, jsonOk, requireUser } from "@/lib/http";
+import { handler, jsonOk, requireUser } from "@/lib/http";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

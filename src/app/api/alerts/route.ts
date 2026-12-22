@@ -2,8 +2,6 @@ import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { alertCreateSchema } from "@/lib/validation";
 import { getInstrument } from "@/lib/market/data";
-import { rsi } from "@/lib/engine/indicators";
-import { getCandles } from "@/lib/market/data";
 import { audit } from "@/lib/audit";
 import { ApiError, assertCsrf, handler, jsonOk, parseBody, requireUser } from "@/lib/http";
 

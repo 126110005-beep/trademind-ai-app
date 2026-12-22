@@ -69,7 +69,7 @@ src/
   components/              UI primitives, shell, charts
   lib/
     engine/                backtest engine (pure, isolated from execution)
-    market/                BrokerAdapter: mock-broker, upstox, demo-data, data
+    market/                broker adapters, demo/Yahoo data services, market-status clock
     orders/                state machine, risk checks, order service
     auth/                  session + password
     client/                CSRF-aware fetch helper
