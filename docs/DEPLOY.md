@@ -168,9 +168,9 @@ docker compose --profile postgres up
 
 ## GitHub Actions cron (alternative to Vercel Cron)
 
-`.github/workflows/cron.yml` runs the tick against your deployed `/api/cron/tick` every 5
-minutes with `CRON_SECRET` from repo secrets. Enable only if you disable Vercel Cron to avoid
-double-ticking.
+`.github/workflows/cron.yml` is manual-only by default because this project uses Vercel Cron.
+To schedule it, add a GitHub Actions `schedule` trigger and set `APP_URL` and `CRON_SECRET` as
+repository secrets. Disable Vercel Cron first to avoid double-ticking.
 
 ## Strategy builder, auto paper, sharing and alert channels
 
