@@ -25,8 +25,8 @@ interface EstimateResp {
 
 /**
  * Order ticket: preview → explicit confirmation → submission.
- * Paper mode is fully functional; LIVE mode is additionally gated server-side
- * and requires the platform flag + an extra confirmation checkbox here.
+ * Places paper orders only. Live orders are gated server-side (platform flag,
+ * kill switch, per-order confirmation) and are not offered in this dialog.
  */
 export function OrderTicketDialog({
   open,
@@ -48,7 +48,6 @@ export function OrderTicketDialog({
   const [product, setProduct] = useState<"DELIVERY" | "INTRADAY">("DELIVERY");
   const [limitPrice, setLimitPrice] = useState(defaultPrice ? String(defaultPrice) : "");
   const [confirmed, setConfirmed] = useState(false);
-  const [liveConfirm, setLiveConfirm] = useState(false);
   const [step, setStep] = useState<"edit" | "confirm">("edit");
   const [placed, setPlaced] = useState<{ status: string; message?: string } | null>(null);
 
@@ -73,11 +72,10 @@ export function OrderTicketDialog({
         body: { symbol, side, quantity: qty, orderType, product, limitPrice: limit, confirm: true, mode },
       });
     },
-    onSuccess: (res, mode) => {
+    onSuccess: (res) => {
       setPlaced({ status: res.order.status, message: res.order.brokerMessage });
       toast.success(`Paper order ${res.order.status.toLowerCase()} — ID ${res.order.id.slice(0, 8)}…`);
       setConfirmed(false);
-      setLiveConfirm(false);
       onPlaced?.();
       qc.invalidateQueries({ queryKey: ["portfolio"] });
       qc.invalidateQueries({ queryKey: ["orders"] });
@@ -113,7 +111,6 @@ export function OrderTicketDialog({
     setPlaced(null);
     setStep("edit");
     setConfirmed(false);
-    setLiveConfirm(false);
   };
 
   return (

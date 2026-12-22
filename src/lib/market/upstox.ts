@@ -1,7 +1,7 @@
 import { getEnv } from "@/lib/env";
 import { logger } from "@/lib/log";
 import type { Candle } from "@/lib/engine/types";
-import { getCandles, getInstruments, getQuotes } from "./data";
+import { getInstruments } from "./data";
 import type {
   BrokerAdapter,
   InstrumentInfo,

@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
 import { exchangeUpstoxToken } from "@/lib/market/upstox";
 import { getSessionUser } from "@/lib/auth/session";
 import { audit } from "@/lib/audit";

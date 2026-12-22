@@ -366,15 +366,26 @@ const RECONCILE_GIVE_UP_MS = 24 * 3600_000;
 
 /**
  * Reconciler: any order stuck in a transient state for > 60s is checked with
- * the broker before ANY retry is attempted. Paper orders resolve from the
- * paper feed; live orders query order status, and live orders with no broker
- * id are matched against the broker's order book. Wired into the portfolio and
- * orders read paths plus the cron tick, and stamps lastReconciledAt.
+ * the broker before ANY retry is attempted. Live resting orders (ACCEPTED /
+ * PARTIALLY_FILLED) are also polled to catch fills and cancels. Paper orders
+ * resolve from the paper feed; live orders query order status, and live orders
+ * with no broker id are matched against the broker's order book. Wired into
+ * the portfolio and orders read paths plus the cron tick, and stamps
+ * lastReconciledAt.
  */
 export async function reconcileStuckOrders(userId: string): Promise<number> {
   const cutoff = new Date(Date.now() - 60_000);
   const stuck = await prisma.order.findMany({
-    where: { userId, status: { in: ["PENDING_SUBMIT", "SUBMITTED"] }, createdAt: { lt: cutoff } },
+    where: {
+      userId,
+      createdAt: { lt: cutoff },
+      OR: [
+        { status: { in: ["PENDING_SUBMIT", "SUBMITTED"] } },
+        // Live resting orders fill or cancel at the broker, not locally —
+        // poll them so missed fills/cancels are resolved.
+        { mode: "LIVE", status: { in: ["ACCEPTED", "PARTIALLY_FILLED"] } },
+      ],
+    },
   });
   if (stuck.length === 0) return 0;
   let fixed = 0;
@@ -407,6 +418,12 @@ async function reconcileOne(input: Order): Promise<boolean> {
     return true;
   }
 
+  // Paper resting limit orders are matched by processPendingPaperLimits().
+  // Do not age them out to FAILED here.
+  if (order.mode === "PAPER" && (order.status === "ACCEPTED" || order.status === "PARTIALLY_FILLED")) {
+    return false;
+  }
+
   const adapter = await getBrokerAdapter({ mode: order.mode, userId: order.userId }).catch(() => null);
 
   // Live order with no broker id: try to adopt it from the order book.
@@ -436,10 +453,26 @@ async function reconcileOne(input: Order): Promise<boolean> {
     return true;
   }
   if (remote?.status === "OPEN") {
+    if (order.status === "ACCEPTED" || order.status === "PARTIALLY_FILLED") return false; // still resting
     assertTransition(order.status, "ACCEPTED");
     await prisma.order.update({ where: { id: order.id }, data: { status: "ACCEPTED", brokerMessage: remote.message } });
     await auditReconciled("ORDER.RECONCILED_OPEN");
     return true;
+  }
+  if (remote?.status === "CANCELLED") {
+    assertTransition(order.status, "CANCELLED");
+    await prisma.order.update({
+      where: { id: order.id },
+      data: { status: "CANCELLED", brokerMessage: remote.message ?? "Cancelled at broker", finalAt: new Date() },
+    });
+    await auditReconciled("ORDER.RECONCILED_CANCELLED");
+    return true;
+  }
+
+  // A live order already accepted by the broker must not be failed after the
+  // 24h window when the broker cannot be reached — keep polling instead.
+  if (order.mode === "LIVE" && (order.status === "ACCEPTED" || order.status === "PARTIALLY_FILLED")) {
+    return false;
   }
 
   // Still unknown. A PAPER order with no broker id truly never reached the

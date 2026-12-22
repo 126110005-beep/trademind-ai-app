@@ -2,7 +2,6 @@ import { prisma } from "@/lib/prisma";
 import { isLiveTradingEnabled } from "@/lib/env";
 import { istDateString } from "@/lib/ist";
 import { readDailyCounter } from "@/lib/rate-limit";
-import type { SessionUser } from "@/lib/auth/session";
 
 /**
  * Server-side risk gates. EVERY order (paper AND live) passes through all

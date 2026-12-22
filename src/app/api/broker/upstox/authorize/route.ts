@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { isDemoMode } from "@/lib/env";
 import { upstoxAuthorizeUrl } from "@/lib/market/upstox";
 import { audit } from "@/lib/audit";
-import { handler, requireUser } from "@/lib/http";
+import { assertCsrf, handler, requireUser } from "@/lib/http";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -11,7 +11,8 @@ export const dynamic = "force-dynamic";
  * POST /api/broker/upstox/authorize — start the OAuth flow.
  * Demo mode returns an explanatory response instead of redirecting.
  */
-const POST = handler(async () => {
+const POST = handler(async (req: NextRequest) => {
+  await assertCsrf(req);
   const user = await requireUser();
 
   if (isDemoMode()) {

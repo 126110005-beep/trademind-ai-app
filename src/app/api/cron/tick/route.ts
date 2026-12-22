@@ -101,11 +101,25 @@ const GET = handler(async (req: NextRequest) => {
     return jsonOk({ error: { code: "UNAUTHORIZED", message: "Bad cron secret" } }, { status: 401 });
   }
 
-  const filled = await processPendingPaperLimits();
+  // A quote failure must not abort the rest of the tick.
+  let filled = 0;
+  try {
+    filled = await processPendingPaperLimits();
+  } catch (e) {
+    logger.error("paper_limit_match_failed", { err: String(e) });
+  }
 
-  // Reconcile stuck transient orders for every affected user (paper + live).
+  // Reconcile stuck transient orders and live resting orders for every
+  // affected user (paper + live).
+  const staleBefore = new Date(Date.now() - 60_000);
   const stuckUsers = await prisma.order.findMany({
-    where: { status: { in: ["PENDING_SUBMIT", "SUBMITTED"] }, createdAt: { lt: new Date(Date.now() - 60_000) } },
+    where: {
+      createdAt: { lt: staleBefore },
+      OR: [
+        { status: { in: ["PENDING_SUBMIT", "SUBMITTED"] } },
+        { mode: "LIVE", status: { in: ["ACCEPTED", "PARTIALLY_FILLED"] } },
+      ],
+    },
     distinct: ["userId"],
     select: { userId: true },
     take: 100,
