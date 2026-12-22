@@ -12,6 +12,7 @@ export function getMarketStatus(now = new Date()): MarketStatus {
   const ist = istShifted(now);
   const dow = ist.getUTCDay();
   const minutes = ist.getUTCHours() * 60 + ist.getUTCMinutes();
+  const asOf = now.toISOString();
   const mk = (mins: number, addDays = 0) => {
     const d = new Date(
       Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate() + addDays, 0, mins)
@@ -27,7 +28,7 @@ export function getMarketStatus(now = new Date()): MarketStatus {
       state: "WEEKEND",
       label: "Markets closed (weekend)",
       nextChangeAt: mk(555, addDays),
-      asOf: ist.toISOString(),
+      asOf,
     };
   }
   if (minutes < 540) {
@@ -35,7 +36,7 @@ export function getMarketStatus(now = new Date()): MarketStatus {
       state: "CLOSED",
       label: "Pre-market · opens 09:15 IST",
       nextChangeAt: mk(555),
-      asOf: ist.toISOString(),
+      asOf,
     };
   }
   if (minutes < 555) {
@@ -43,7 +44,7 @@ export function getMarketStatus(now = new Date()): MarketStatus {
       state: "PRE_OPEN",
       label: "Pre-open session",
       nextChangeAt: mk(555),
-      asOf: ist.toISOString(),
+      asOf,
     };
   }
   if (minutes < 930) {
@@ -51,7 +52,7 @@ export function getMarketStatus(now = new Date()): MarketStatus {
       state: "OPEN",
       label: "Markets open · closes 15:30 IST",
       nextChangeAt: mk(930),
-      asOf: ist.toISOString(),
+      asOf,
     };
   }
 
@@ -59,6 +60,6 @@ export function getMarketStatus(now = new Date()): MarketStatus {
     state: "CLOSED",
     label: "Markets closed · opens 09:15 IST",
     nextChangeAt: mk(555, dow === 5 ? 3 : 1),
-    asOf: ist.toISOString(),
+    asOf,
   };
 }
