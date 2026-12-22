@@ -1,25 +1,30 @@
 import { NextRequest } from "next/server";
 import { getEnv } from "@/lib/env";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { ApiError, assertCsrf, enforceRateLimit, handler, jsonOk, requireUser } from "@/lib/http";
+import { resendVerificationSchema } from "@/lib/validation";
+import { logger } from "@/lib/log";
+import { assertCsrf, enforceRateLimit, handler, jsonOk, parseBody } from "@/lib/http";
 
 export const runtime = "nodejs";
 
 const POST = handler(async (req: NextRequest) => {
   enforceRateLimit(req, "resend-verification", 3, 3600);
   await assertCsrf(req);
-  const user = await requireUser({ requireVerified: false });
+  const { email } = await parseBody(req, resendVerificationSchema);
 
   const supabase = await createSupabaseServerClient();
   const { error } = await supabase.auth.resend({
     type: "signup",
-    email: user.email,
+    email,
     options: { emailRedirectTo: `${getEnv().APP_URL}/auth/callback?next=/onboarding` },
   });
-  if (error && !/already confirmed/i.test(error.message)) {
-    throw new ApiError(429, "RESEND_FAILED", error.message || "Could not send verification email");
+  if (error) {
+    logger.warn("verification_resend_failed", { code: error.code ?? "unknown" });
   }
-  return jsonOk({ ok: true, demo: false });
+  return jsonOk({
+    ok: true,
+    message: "If the account is awaiting verification, a new link will be sent.",
+  });
 });
 
 export { POST };

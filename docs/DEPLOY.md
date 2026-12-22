@@ -1,15 +1,15 @@
 # Deploying TradeMind AI
 
-Two paths: **A) fully free demo deployment** (no credentials, Vercel Hobby + Supabase free tier
-for the database) and **B) the demo→real upgrade path** (Upstox data + live-trading gates).
+Two paths: **A) demo deployment** (Supabase free tier for Auth/database; no broker or SMTP
+credentials required) and **B) the demo→real upgrade path** (Upstox data + live-trading gates).
 
 > Note: Vercel Hobby is **non-commercial** per its licence — listed here as an external gate.
 
 ---
 
-## Path A — Free deployment with zero credentials (demo mode)
+## Path A — Free demo deployment (no broker or SMTP credentials)
 
-### 1. Supabase (free tier) — database only
+### 1. Supabase (free tier) — Auth and database
 
 1. Create a project at supabase.com (free tier).
 2. Settings → Database → Connection string → **URI** (use the pooled `:6543` connection for
@@ -69,14 +69,14 @@ application-level enforcement alone, or wire Supabase Auth per the checklist.
 
 3. Build settings: defaults (build = `prisma generate && next build`). No changes needed.
 4. Deploy. Visit `https://<app>.vercel.app/api/health` → `{"status":"healthy"}`.
-5. Cron: `vercel.json` already schedules `GET /api/cron/tick` every 5 minutes; Vercel Hobby
-   supports this (cron jobs run with `Authorization: Bearer $CRON_SECRET`).
+5. Cron: `vercel.json` schedules `GET /api/cron/tick` daily at 04:00 UTC; Vercel Hobby
+   sends `Authorization: Bearer $CRON_SECRET`. See the cron cadence note below.
 
 ### 4. Verify the deployment
 
 ```bash
 curl https://<app>/api/health
-# signup via the UI, verify via the demo-mode link, run a backtest, place a paper order
+# signup via the UI, verify through Supabase Auth, run a backtest, place a paper order
 ```
 
 ---

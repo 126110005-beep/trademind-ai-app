@@ -1,25 +1,25 @@
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { isDemoMode } from "@/lib/env";
-import { enforceRateLimit, handler, jsonOk } from "@/lib/http";
+import { enforceRateLimit, handler, jsonOk, requireUser } from "@/lib/http";
 
 export const runtime = "nodejs";
 
 /**
- * Demo inbox: ONLY available when DEMO_MODE=true. Surfaces the verification /
- * password-reset links for an email address so auth flows work end-to-end
- * with zero email credentials. This endpoint MUST be disabled in production
- * (it is: it refuses to run unless DEMO_MODE is explicitly true).
+ * Demo inbox metadata: ONLY available when DEMO_MODE=true. It exposes status
+ * for legacy local verification/reset tokens, never token values or links.
+ * Supabase Auth confirmation and recovery links are delivered by Supabase.
  */
 const GET = handler(async (req: NextRequest) => {
   if (!isDemoMode()) {
     return jsonOk({ demo: false, items: [] });
   }
+  const user = await requireUser({ requireVerified: false });
   enforceRateLimit(req, "demo-inbox", 30, 600);
   const email = req.nextUrl.searchParams.get("email")?.toLowerCase() ?? "";
-  if (!email) return jsonOk({ demo: true, items: [] });
-  const user = await prisma.user.findUnique({ where: { email } });
-  if (!user) return jsonOk({ demo: true, items: [] });
+  if (!email || email !== user.email.toLowerCase()) {
+    return jsonOk({ demo: true, items: [] });
+  }
   const tokens = await prisma.verificationToken.findMany({
     where: { userId: user.id, usedAt: null, expiresAt: { gt: new Date() } },
     orderBy: { createdAt: "desc" },

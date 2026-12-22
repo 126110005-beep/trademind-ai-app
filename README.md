@@ -2,29 +2,33 @@
 
 A stock-market **research, backtesting and paper-trading** web app for Indian equities (NSE/BSE).
 Premium fintech UI, transparent strategies with Indian transaction-cost modelling, a full order
-pipeline on **simulated data**, and an append-only audit trail.
+pipeline, and an append-only audit trail. Market data is Yahoo Finance by default or seeded
+simulated data when `DATA_SOURCE=demo`.
 
 > **Safety by default**: live broker trading is **OFF** (env flag + per-user opt-in + per-order
-> confirmation). The app runs **fully functional with zero credentials** in demo/paper mode.
+> confirmation). Demo/paper mode needs no broker or SMTP credentials, but authentication requires
+> a Supabase Auth project and its public URL/key.
 
 ---
 
-## Quick start (one documented path, zero credentials)
+## Quick start (local SQLite + Supabase Auth)
 
 ```bash
 npm install
-npm run setup        # prisma db push + seed 61 instruments × ~1050 simulated daily candles
+npm run setup        # create the local schema and seed demo instruments/candles
 npm run dev          # → http://localhost:3000
 ```
 
-That's it. No API keys, no Supabase, no broker account required. Signup, email verification
-(in-app demo inbox — no SMTP needed), watchlists, charts, backtests, paper orders, alerts and the
-audit log all work offline against the seeded `DEMO_SIMULATED` dataset.
+Before running setup, copy `.env.example` to `.env` and set `DATABASE_URL`, `SESSION_SECRET`,
+`TOKEN_ENCRYPTION_KEY`, `NEXT_PUBLIC_SUPABASE_URL`, and `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
+Configure Supabase Auth email confirmation (or SMTP) for signup and password recovery. A broker
+account, broker API keys, and SMTP are not required for paper trading. The default
+`DATA_SOURCE=yahoo` uses Yahoo Finance; set `DATA_SOURCE=demo` to use the seeded, simulated data.
 
 Run the test suites:
 
 ```bash
-npm run test         # 19 unit/integration tests (engine, indicators, charges, state machine)
+npm run test         # engine, indicators, charges, state machine, and health endpoint tests
 npm run lint && npm run type-check
 npm run build        # production build
 npm run test:e2e     # 40-check end-to-end journey against a running dev server
@@ -37,8 +41,8 @@ npm run test:e2e     # 40-check end-to-end journey against a running dev server
 | **Frontend** | Next.js 15 App Router + TypeScript + Tailwind + shadcn-style components, Framer Motion (subtle), TradingView Lightweight Charts v5, Recharts. Dark/light themes, command palette (Ctrl/Cmd+K), keyboard shortcuts (g-d/g-m/g-l/...), mobile bottom nav, PWA installable. |
 | **Backend** | Next.js route handlers, Zod validation everywhere, CSRF double-submit + same-origin checks, in-process rate limiting, structured logs with secret redaction, security headers. |
 | **Data** | Prisma + SQLite locally. Ownership checked server-side on **every** query. Postgres (Supabase) ready — same schema, see DEPLOY.md. |
-| **Auth** | Email + bcrypt password (own implementation in demo mode), DB-backed revocable sessions (HttpOnly cookies), hashed verification/reset tokens, demo inbox for zero-credential flows, password rotation invalidates sessions. |
-| **Market data** | `BrokerAdapter` interface. `MockBroker` (paper, deterministic simulated feed, labelled `DEMO_SIMULATED`) + `UpstoxAdapter` (official v2 OAuth + REST, verified against current docs). |
+| **Auth** | Supabase Auth for signup, sign-in, email confirmation, and password recovery; users are mirrored into the local database. Bcrypt is retained for legacy-account migration. |
+| **Market data** | Yahoo Finance is the default (`YAHOO_LIVE`); `DATA_SOURCE=demo` uses seeded `DEMO_SIMULATED` data. `BrokerAdapter` supports paper execution and the Upstox v2 OAuth/REST integration. |
 | **Backtest engine** | Pure TypeScript module (`src/lib/engine`) with **no access to order execution**. No look-ahead (signals on bar i, execution at bar i+1 open), Indian charges (brokerage, STT, exchange, SEBI, GST, stamp duty), slippage, train/test split, walk-forward, parameter-sensitivity heatmap, overfitting warnings. |
 | **Orders** | Durable state machine + idempotency keys, risk gates (kill switch, max order value, max exposure, daily loss, order-rate), truthful broker-failure handling with reconciliation before any retry. |
 | **Audit** | Append-only `AuditLog` (no update/delete code paths). Consent, orders, broker responses, risk triggers, cancellations — never secrets. |
@@ -80,9 +84,10 @@ docker-compose.yml         local Postgres profile (optional)
 
 ## Environment
 
-Copy `.env.example` → `.env`. Everything is optional except the three core vars
-(`DATABASE_URL`, `SESSION_SECRET`, `TOKEN_ENCRYPTION_KEY`). See DEPLOY.md for the full
-demo→real upgrade path (Supabase, Upstox, SMTP, live trading gates).
+Copy `.env.example` → `.env`. Required values are `DATABASE_URL`, `SESSION_SECRET`,
+`TOKEN_ENCRYPTION_KEY`, `NEXT_PUBLIC_SUPABASE_URL`, and `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
+The Supabase service-role key, Upstox credentials, SMTP, and live-trading flag are optional.
+See DEPLOY.md for the full demo→real upgrade path and live-trading gates.
 
 ## Legal & safety summary
 

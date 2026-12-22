@@ -4,11 +4,13 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { CheckCircle2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input, Label } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { api } from "@/lib/client/api";
 
 export default function VerifyEmailPage() {
   const [state, setState] = useState<"loading" | "pending" | "done" | "error">("loading");
+  const [email, setEmail] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -32,8 +34,11 @@ export default function VerifyEmailPage() {
     setBusy(true);
     setMessage("");
     try {
-      await api("/api/auth/resend-verification", { method: "POST" });
-      setMessage("Verification email sent. Check your inbox.");
+      const result = await api<{ message: string }>("/api/auth/resend-verification", {
+        method: "POST",
+        body: { email },
+      });
+      setMessage(result.message);
     } catch (e) {
       setMessage((e as Error).message);
     } finally {
@@ -58,9 +63,19 @@ export default function VerifyEmailPage() {
             <p className="text-sm text-muted-foreground">
               We sent a verification link to your email. After you open it, come back to this page.
             </p>
+            <div className="grid w-full max-w-sm gap-1.5 text-left">
+              <Label htmlFor="verification-email">Email address</Label>
+              <Input
+                id="verification-email"
+                type="email"
+                autoComplete="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+            </div>
             {message && <p className="text-sm text-muted-foreground">{message}</p>}
             <div className="flex flex-wrap items-center justify-center gap-2">
-              <Button variant="outline" disabled={busy} onClick={resend}>
+              <Button variant="outline" disabled={busy || !email.trim()} onClick={resend}>
                 {busy ? "Sending…" : "Resend verification email"}
               </Button>
               <Link href="/login"><Button variant="ghost">Back to sign in</Button></Link>
