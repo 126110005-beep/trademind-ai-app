@@ -9,6 +9,7 @@ describe("market status clock", () => {
       state: "WEEKEND",
       label: "Markets closed (weekend)",
       nextChangeAt: "2024-01-08T09:15:00+05:30",
+      asOf: "2024-01-06T04:30:00.000Z",
     });
   });
 
