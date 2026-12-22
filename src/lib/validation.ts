@@ -233,6 +233,17 @@ export const orderSchema = z
 
 export const cancelOrderSchema = z.object({ orderId: z.string().min(5) });
 
+export const orderStatusFilterSchema = z.enum([
+  "PENDING_SUBMIT",
+  "SUBMITTED",
+  "ACCEPTED",
+  "PARTIALLY_FILLED",
+  "FILLED",
+  "CANCELLED",
+  "REJECTED",
+  "FAILED",
+]);
+
 export const alertCreateSchema = z
   .object({
     symbol: symbolParamSchema,

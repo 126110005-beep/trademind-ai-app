@@ -250,6 +250,7 @@ model Fill {
   order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   @@index([orderId])
+  @@index([userId])
 }
 
 model Position {

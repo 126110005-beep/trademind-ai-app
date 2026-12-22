@@ -4,16 +4,22 @@ import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useRouter } from "next/navigation";
+import dynamic from "next/dynamic";
 import { ArrowLeft, ArrowRightLeft, Star } from "lucide-react";
 import { api } from "@/lib/client/api";
 import { Badge, PnlBadge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { EmptyState, ErrorState, Skeleton } from "@/components/ui/states";
-import { PriceChart, type OverlayToggles } from "@/components/charts/price-chart";
+import type { OverlayToggles } from "@/components/charts/price-chart";
 import { OrderTicketDialog } from "@/components/shell/order-ticket";
 import type { Candle } from "@/lib/engine/types";
 import type { InstrumentInfo, Quote } from "@/lib/market/types";
+
+const PriceChart = dynamic(
+  () => import("@/components/charts/price-chart").then((mod) => mod.PriceChart),
+  { ssr: false, loading: () => <div className="h-[420px] w-full animate-pulse rounded-lg bg-muted" aria-label="Loading chart" /> }
+);
 
 interface CandlesResp {
   instrument: InstrumentInfo;

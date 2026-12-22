@@ -41,6 +41,15 @@ alter table "RiskSetting"       enable row level security;
 alter table "BrokerConnection"  enable row level security;
 alter table "DailyRateLimit"    enable row level security;
 
+-- Explicitly deny PostgREST roles; RLS remains the final row-level gate.
+-- The application role/table owner is deliberately unchanged.
+revoke all on table
+  "User", "Session", "VerificationToken", "Instrument", "Candle",
+  "Watchlist", "WatchlistItem", "BacktestRun", "SavedStrategy", "Order",
+  "Fill", "Position", "PortfolioAccount", "AuditLog", "Alert",
+  "Notification", "RiskSetting", "BrokerConnection", "DailyRateLimit"
+from anon, authenticated;
+
 -- Verification query (run with the anon key afterwards — every table must
 -- answer with zero rows):
 --   curl -s "$SUPABASE_URL/rest/v1/User?select=id&limit=1" \
