@@ -22,12 +22,22 @@ const GET = handler(async (req: NextRequest) => {
       category: l.category,
       action: l.action,
       target: l.target,
-      detail: l.detailJson ? JSON.parse(l.detailJson) : {},
+      detail: parseDetail(l.detailJson),
       createdAt: l.createdAt,
     })),
     nextCursor: logs.length === 100 ? logs[logs.length - 1].id : null,
     note: "Append-only: entries can never be edited or deleted.",
   });
 });
+
+function parseDetail(raw: string): Record<string, unknown> {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
 
 export { GET };

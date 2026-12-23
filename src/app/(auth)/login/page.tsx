@@ -24,7 +24,10 @@ function LoginForm() {
     try {
       await api("/api/auth/login", { method: "POST", body: { email, password } });
       toast.success("Signed in");
-      router.push(params.get("next") ?? "/dashboard");
+      // Same-origin paths only: never follow an absolute or protocol-relative URL.
+      const rawNext = params.get("next") ?? "";
+      const next = rawNext.startsWith("/") && !rawNext.startsWith("//") && !rawNext.includes("\\") ? rawNext : "/dashboard";
+      router.push(next);
       router.refresh();
     } catch (err) {
       setError((err as Error).message);

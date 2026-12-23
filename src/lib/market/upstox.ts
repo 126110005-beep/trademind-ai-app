@@ -164,11 +164,14 @@ export class UpstoxAdapter implements BrokerAdapter {
         market_status?: string;
       };
       const symbol = key.split("|")[0]?.replace("NSE_EQ:", "") ?? key;
+      const lastPrice = item.last_price ?? 0;
+      const change = item.net_change ?? 0;
+      const prevClose = lastPrice - change;
       out.push({
         symbol,
-        lastPrice: item.last_price ?? 0,
-        change: item.net_change ?? 0,
-        changePct: item.last_price ? (item.net_change ?? 0) / item.last_price : 0,
+        lastPrice,
+        change,
+        changePct: prevClose > 0 ? (change / prevClose) * 100 : 0,
         dayHigh: item.ohlc?.high ?? 0,
         dayLow: item.ohlc?.low ?? 0,
         dayOpen: item.ohlc?.open ?? 0,
@@ -180,11 +183,12 @@ export class UpstoxAdapter implements BrokerAdapter {
     return out;
   }
 
-  async candles(symbol: string, opts?: { limit?: number }): Promise<Candle[]> {
+  async candles(symbol: string, opts?: { limit?: number; from?: Date }): Promise<Candle[]> {
     const token = await instrumentToken(symbol);
     if (!token) throw new UpstoxError("NO_INSTRUMENT", `No instrument token for ${symbol}`);
     const to = new Date();
-    const from = new Date(to.getTime() - 400 * 86400000);
+    const defaultFrom = new Date(to.getTime() - 400 * 86400000);
+    const from = opts?.from && opts.from < to ? opts.from : defaultFrom;
     const fmt = (d: Date) => d.toISOString().slice(0, 10);
     type CandleResp = { data?: { candles?: (string | number)[][] } };
     const data = await this.get<CandleResp>(

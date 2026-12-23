@@ -6,7 +6,7 @@ import { getCandles } from "@/lib/market/data";
 import { backtestSchema } from "@/lib/validation";
 import { audit } from "@/lib/audit";
 import { enforceRateLimit, assertCsrf, handler, jsonOk, parseBody, requireUser } from "@/lib/http";
-import { DEFAULT_FEE_CONFIG } from "@/lib/engine/types";
+import { DEFAULT_FEE_CONFIG, type Candle } from "@/lib/engine/types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -22,7 +22,20 @@ const POST = handler(async (req: NextRequest) => {
     throw new Error(`Unknown strategy ${body.strategyId}`);
   }
   const isCustom = body.strategyId === "custom";
-  const strategyName = isCustom ? "Custom Strategy" : getStrategy(body.strategyId)!.name;
+  const strategyDef = isCustom ? undefined : getStrategy(body.strategyId)!;
+  const strategyName = isCustom ? "Custom Strategy" : strategyDef!.name;
+
+  // Keep only finite numbers inside each strategy parameter's declared range.
+  // The request schema accepts number|string|boolean; passing a string or
+  // boolean straight into indicator maths produced NaN results.
+  const numericParams: Record<string, number> = {};
+  if (strategyDef) {
+    for (const def of strategyDef.params) {
+      const raw = (body.params as Record<string, unknown>)[def.key];
+      const n = typeof raw === "number" ? raw : typeof raw === "string" ? Number(raw) : NaN;
+      if (Number.isFinite(n)) numericParams[def.key] = Math.min(def.max, Math.max(def.min, n));
+    }
+  }
 
   const [symbolData, benchData] = await Promise.all([
     getCandles(body.symbol, { limit: 1500 }),
@@ -31,6 +44,14 @@ const POST = handler(async (req: NextRequest) => {
   if (symbolData.candles.length < 60) {
     return jsonOk({ error: { code: "INSUFFICIENT_DATA", message: "Need at least 60 trading days of data for this symbol" } }, { status: 422 });
   }
+  // Benchmark bars must line up date-for-date with the symbol bars. Yahoo
+  // returns different ranges per ticker (e.g. a recently listed stock), and
+  // index-based alignment compared unrelated dates in both the benchmark
+  // curve and momentum-rotation signals.
+  const benchmarkCandles =
+    benchData.candles.length > 100
+      ? alignBenchmarkToSymbol(symbolData.candles, benchData.candles)
+      : undefined;
 
   const config = {
     ...DEFAULT_FEE_CONFIG,
@@ -49,8 +70,8 @@ const POST = handler(async (req: NextRequest) => {
       symbol: body.symbol,
       label: body.label ?? `${strategyName} · ${body.symbol}`,
       candles: symbolData.candles,
-      benchmarkCandles: benchData.candles.length > 100 ? benchData.candles : undefined,
-      params: isCustom ? {} : (body.params as Record<string, number>),
+      benchmarkCandles,
+      params: isCustom ? {} : numericParams,
       config: runConfig,
       customRules: isCustom ? body.customRules : undefined,
       dataInfo: { source: symbolData.source, missingBars: symbolData.missingBars },
@@ -80,5 +101,20 @@ const POST = handler(async (req: NextRequest) => {
 
   return jsonOk({ runId: run.id, result }, { status: 201 });
 });
+
+function alignBenchmarkToSymbol(symbolCandles: Candle[], benchmark: Candle[]): Candle[] {
+  const sorted = [...benchmark].sort((a, b) => a.ts.localeCompare(b.ts));
+  const out: Candle[] = [];
+  let j = 0;
+  let current = sorted[0];
+  for (const c of symbolCandles) {
+    while (j < sorted.length && sorted[j].ts <= c.ts) {
+      current = sorted[j];
+      j++;
+    }
+    out.push({ ...current, ts: c.ts });
+  }
+  return out;
+}
 
 export { POST };

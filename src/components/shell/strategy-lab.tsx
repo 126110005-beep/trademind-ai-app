@@ -19,6 +19,22 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 
 interface CandlesResp { candles: Candle[]; source: string; missingBars: number; asOf: string }
 
+/** Align a benchmark series to the symbol's dates (shared helper semantics). */
+function alignBenchmark(symbolCandles: Candle[], benchmark: Candle[]): Candle[] {
+  const sorted = [...benchmark].sort((a, b) => a.ts.localeCompare(b.ts));
+  const out: Candle[] = [];
+  let j = 0;
+  let current = sorted[0];
+  for (const c of symbolCandles) {
+    while (j < sorted.length && sorted[j].ts <= c.ts) {
+      current = sorted[j];
+      j++;
+    }
+    out.push({ ...current, ts: c.ts });
+  }
+  return out;
+}
+
 export function StrategyLabView({ strategyId }: { strategyId: string }) {
   const router = useRouter();
   const params = useSearchParams();
@@ -35,18 +51,29 @@ export function StrategyLabView({ strategyId }: { strategyId: string }) {
   const instruments = useQuery({ queryKey: ["instruments-all"], queryFn: () => api<{ instruments: InstrumentInfo[] }>("/api/instruments?limit=200") });
   const candles = useQuery({
     queryKey: ["lab-candles", symbol],
-    queryFn: () => api<CandlesResp>(`/api/candles/${encodeURIComponent(symbol)}?timeframe=1D`),
+    queryFn: () => api<CandlesResp>(`/api/candles/${encodeURIComponent(symbol)}?timeframe=1D&limit=1500`),
+  });
+  // Benchmark series so the momentum-rotation preview matches the backtest
+  // (the strategy compares the stock against NIFTY 50).
+  const benchmark = useQuery({
+    queryKey: ["lab-candles", "NIFTY50"],
+    queryFn: () => api<CandlesResp>(`/api/candles/NIFTY50?timeframe=1D&limit=1500`),
   });
 
   // Live signal preview on the loaded candles (client-side, same engine code).
   const signals: RawSignal[] = useMemo(() => {
     if (!strategy || !candles.data || candles.data.candles.length < 60 || Object.keys(paramValues).length === 0) return [];
     try {
-      return strategy.signals(candles.data.candles, paramValues);
+      const bench = benchmark.data?.candles;
+      const benchAligned =
+        bench && bench.length > 100
+          ? alignBenchmark(candles.data.candles, bench)
+          : undefined;
+      return strategy.signals(candles.data.candles, paramValues, benchAligned);
     } catch {
       return [];
     }
-  }, [strategy, candles.data, paramValues]);
+  }, [strategy, candles.data, benchmark.data, paramValues]);
 
   const markers: ChartMarker[] = useMemo(
     () =>

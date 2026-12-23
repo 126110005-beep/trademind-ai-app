@@ -166,6 +166,10 @@ export default function SettingsPage() {
 
   const exportData = async () => {
     const res = await fetch("/api/settings/export", { credentials: "same-origin" });
+    if (!res.ok) {
+      toast.error("Data export failed. Check your connection and try again.");
+      return;
+    }
     const blob = await res.blob();
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");

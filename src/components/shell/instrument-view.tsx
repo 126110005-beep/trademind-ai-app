@@ -41,7 +41,16 @@ export function InstrumentView({ symbol }: { symbol: string }) {
 
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ["candles", symbol, timeframe],
-    queryFn: () => api<CandlesResp>(`/api/candles/${encodeURIComponent(symbol)}?timeframe=${timeframe}`),
+    queryFn: () => api<CandlesResp>(`/api/candles/${encodeURIComponent(symbol)}?timeframe=${timeframe}&limit=1500`),
+    refetchInterval: 30_000,
+  });
+  // Weekly/monthly series are aggregated; key stats (52-week range, average
+  // volume) must always come from DAILY bars. Same query key as above when
+  // timeframe is 1D, so it is only fetched for 1W/1M.
+  const dailyCandles = useQuery({
+    queryKey: ["candles", symbol, "1D"],
+    queryFn: () => api<CandlesResp>(`/api/candles/${encodeURIComponent(symbol)}?timeframe=1D&limit=1500`),
+    enabled: timeframe !== "1D",
     refetchInterval: 30_000,
   });
 
@@ -68,18 +77,18 @@ export function InstrumentView({ symbol }: { symbol: string }) {
     onError: (e: Error) => toast.error(e.message),
   });
 
-  // Key stats from the last 250 bars
+  // Key stats from the last 250 DAILY bars
   const stats = useMemo(() => {
-    const cs = data?.candles ?? [];
+    const cs = (timeframe === "1D" ? data : dailyCandles.data)?.candles ?? [];
     if (cs.length === 0) return null;
     const last = cs[cs.length - 1];
     const year = cs.slice(-250);
     const avgVol = year.reduce((a, c) => a + c.volume, 0) / Math.max(year.length, 1);
-    const ret = ((last.close - year[0].close) / year[0].close) * 100;
+    const ret = year[0].close > 0 ? ((last.close - year[0].close) / year[0].close) * 100 : 0;
     const hi = Math.max(...year.map((c) => c.high));
     const lo = Math.min(...year.map((c) => c.low));
     return { last, ret52w: ret, hi52w: hi, lo52w: lo, avgVol, bars: cs.length };
-  }, [data]);
+  }, [data, dailyCandles.data, timeframe]);
 
   if (isLoading) return <div aria-busy="true" aria-label="Loading instrument" className="space-y-4"><Skeleton className="h-10 w-64" /><Skeleton className="h-24 w-full" /><Skeleton className="h-[420px] w-full" /></div>;
   if (error || !data) {
@@ -206,7 +215,7 @@ export function InstrumentView({ symbol }: { symbol: string }) {
       )}
 
       <div className="flex gap-3">
-        <Button variant="outline" onClick={() => router.push(`/lab?symbols=${symbol}`)}>
+        <Button variant="outline" onClick={() => router.push(`/lab/sma_crossover?symbol=${encodeURIComponent(symbol)}`)}>
           Backtest {symbol} →
         </Button>
         <Button variant="ghost" onClick={() => router.push("/markets")}>

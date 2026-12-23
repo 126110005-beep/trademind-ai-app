@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { computeCharges } from "@/lib/engine/charges";
 import { DEFAULT_FEE_CONFIG, type Candle, type FeeConfig } from "@/lib/engine/types";
 import { STRATEGIES, getStrategy, defaultParams } from "@/lib/engine/strategies";
-import { computeMetrics } from "@/lib/engine/metrics";
+import { computeMetrics, computeMonthlyReturns } from "@/lib/engine/metrics";
 import { runBacktest } from "@/lib/engine/backtest";
 import { buildCustomStrategy, type CustomRules } from "@/lib/engine/custom";
 import { assertTransition, isTerminal, canCancel, IllegalTransitionError } from "@/lib/orders/state-machine";
@@ -262,6 +262,19 @@ describe("metrics", () => {
     const m = computeMetrics(curve, [], 100, 0, curve);
     expect(m.maxDrawdownPct).toBeCloseTo(0);
     expect(m.benchmarkMaxDdPct).toBeCloseTo(50);
+  });
+
+  it("monthly returns include the final month and chain from the prior month close", () => {
+    const curve = [
+      { ts: "2024-01-02", equity: 100, drawdownPct: 0, benchmark: 100, exposure: 0 },
+      { ts: "2024-01-31", equity: 110, drawdownPct: 0, benchmark: 100, exposure: 0 },
+      { ts: "2024-02-01", equity: 110, drawdownPct: 0, benchmark: 100, exposure: 0 },
+      { ts: "2024-02-29", equity: 121, drawdownPct: 0, benchmark: 100, exposure: 0 },
+    ];
+    expect(computeMonthlyReturns(curve)).toEqual([
+      { year: 2024, month: 1, returnPct: expect.closeTo(10) },
+      { year: 2024, month: 2, returnPct: expect.closeTo(10) },
+    ]);
   });
 });
 

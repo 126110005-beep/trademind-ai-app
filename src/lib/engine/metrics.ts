@@ -149,23 +149,32 @@ export function computeMetrics(
 
 export function computeMonthlyReturns(curve: EquityPoint[]): MonthlyReturn[] {
   const out: MonthlyReturn[] = [];
-  let lastMonthEquity: number | null = null;
+  if (curve.length === 0) return out;
+  // Month return = last equity of the month / prior month close - 1. The first
+  // month is measured from the starting equity. The FINAL month must be
+  // flushed after the loop (the old code only pushed a month when the next one
+  // began, so the last month was always missing).
+  let base = curve[0].equity;
   let currentKey = "";
+  let monthEnd = base;
+  let year = 0;
+  let month = 0;
   for (const p of curve) {
     const d = new Date(p.ts);
     const key = `${d.getUTCFullYear()}-${d.getUTCMonth()}`;
     if (key !== currentKey) {
-      if (lastMonthEquity !== null && currentKey && lastMonthEquity > 0) {
-        const [y, m] = currentKey.split("-").map(Number);
-        out.push({
-          year: y,
-          month: m + 1,
-          returnPct: (p.equity / lastMonthEquity - 1) * 100,
-        });
+      if (currentKey && base > 0) {
+        out.push({ year, month: month + 1, returnPct: (monthEnd / base - 1) * 100 });
+        base = monthEnd;
       }
       currentKey = key;
-      lastMonthEquity = p.equity;
+      year = d.getUTCFullYear();
+      month = d.getUTCMonth();
     }
+    monthEnd = p.equity;
+  }
+  if (currentKey && base > 0) {
+    out.push({ year, month: month + 1, returnPct: (monthEnd / base - 1) * 100 });
   }
   return out;
 }

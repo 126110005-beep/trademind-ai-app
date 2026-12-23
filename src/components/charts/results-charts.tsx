@@ -18,7 +18,7 @@ const inrShort = (v: number) =>
 
 export function EquityChart({ points, height = 320 }: { points: EquityPointLite[]; height?: number }) {
   const data = points.map((p) => ({
-    ts: p.ts.slice(0, 7),
+    ts: p.ts,
     equity: Math.round(p.equity),
     benchmark: Math.round(p.benchmark),
   }));
@@ -26,7 +26,13 @@ export function EquityChart({ points, height = 320 }: { points: EquityPointLite[
     <ResponsiveContainer width="100%" height={height}>
       <LineChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 4 }}>
         <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
-        <XAxis dataKey="ts" tick={{ fontSize: 10 }} tickLine={false} minTickGap={40} />
+        <XAxis
+          dataKey="ts"
+          tick={{ fontSize: 10 }}
+          tickLine={false}
+          minTickGap={40}
+          tickFormatter={(v: string) => String(v).slice(0, 7)}
+        />
         <YAxis
           tick={{ fontSize: 10 }}
           tickLine={false}
@@ -105,12 +111,18 @@ export function DrawdownChart({
   points: { ts: string; drawdownPct: number }[];
   height?: number;
 }) {
-  const data = points.map((p) => ({ ts: p.ts.slice(0, 7), dd: -p.drawdownPct }));
+  const data = points.map((p) => ({ ts: p.ts, dd: -p.drawdownPct }));
   return (
     <ResponsiveContainer width="100%" height={height}>
       <AreaChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: 4 }}>
         <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
-        <XAxis dataKey="ts" tick={{ fontSize: 10 }} tickLine={false} minTickGap={40} />
+        <XAxis
+          dataKey="ts"
+          tick={{ fontSize: 10 }}
+          tickLine={false}
+          minTickGap={40}
+          tickFormatter={(v: string) => String(v).slice(0, 7)}
+        />
         <YAxis tick={{ fontSize: 10 }} tickLine={false} tickFormatter={(v: number) => `${(v * 100).toFixed(0)}%`} width={48} />
         <Tooltip
           formatter={(value) => [fmtPct(Number(value), 1), "Drawdown"]}
@@ -142,7 +154,8 @@ export function MonthlyHeatmap({ monthly }: { monthly: { year: number; month: nu
         <tbody>
           {years.map((y) => {
             const yearReturns = MONTHS.map((_, i) => byKey.get(`${y}-${i + 1}`) ?? null).filter((v) => v !== null) as number[];
-            const yearTotal = yearReturns.reduce((a, b) => a + b, 0);
+            // Compound the monthly returns instead of summing them.
+            const yearTotal = (yearReturns.reduce((a, r) => a * (1 + r / 100), 1) - 1) * 100;
             return (
               <tr key={y}>
                 <td className="pr-2 font-medium text-muted-foreground">{y}</td>
