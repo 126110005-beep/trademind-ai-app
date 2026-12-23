@@ -53,11 +53,12 @@ const POST = handler(async (req: NextRequest) => {
   const admin = createSupabaseAdminClient();
   let supabaseAuthDeleted = false;
   if (admin) {
-    const result = await admin.auth.admin.deleteUser(user.id).then(
-      () => true,
-      () => false
-    );
-    supabaseAuthDeleted = result;
+    // deleteUser returns { error } (it does not throw) when Supabase rejects
+    // the call, so the error field must be checked for a truthful response.
+    const { error: deleteError } = await admin.auth.admin.deleteUser(user.id).catch(() => ({
+      error: new Error("delete failed"),
+    }));
+    supabaseAuthDeleted = !deleteError;
   }
   await supabase.auth.signOut({ scope: "local" }).catch(() => undefined);
   await audit({
