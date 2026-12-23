@@ -9,14 +9,19 @@ import { ApiError, assertCsrf, handler, jsonOk, requireUser } from "@/lib/http";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const estimateSchema = z.object({
-  symbol: symbolParamSchema,
-  side: z.enum(["BUY", "SELL"]),
-  quantity: z.number().int().min(1).max(100000),
-  orderType: z.enum(["MARKET", "LIMIT"]),
-  product: z.enum(["DELIVERY", "INTRADAY"]),
-  limitPrice: z.number().positive().optional(),
-});
+const estimateSchema = z
+  .object({
+    symbol: symbolParamSchema,
+    side: z.enum(["BUY", "SELL"]),
+    quantity: z.number().int().min(1).max(100000),
+    orderType: z.enum(["MARKET", "LIMIT"]),
+    product: z.enum(["DELIVERY", "INTRADAY"]),
+    limitPrice: z.number().positive().optional(),
+  })
+  .refine((d) => d.orderType !== "LIMIT" || d.limitPrice !== undefined, {
+    message: "Limit orders require a limit price",
+    path: ["limitPrice"],
+  });
 
 /**
  * Order preview: server-side validation + indicative charges, BEFORE the user

@@ -1,4 +1,5 @@
 import type { Candle } from "@/lib/engine/types";
+import { istShifted } from "@/lib/ist";
 import type { InstrumentInfo, Quote } from "./types";
 
 /**
@@ -123,8 +124,7 @@ export function generateDemoCandles(inst: DemoInstrument, days = DEMO_DAYS): Can
   // Build dates first: last completed weekday <= today (IST)
   const dates: Date[] = [];
   const now = new Date();
-  const istOffsetMin = 330;
-  const nowIst = new Date(now.getTime() + (istOffsetMin + now.getTimezoneOffset()) * 60000);
+  const nowIst = istShifted(now);
   const cursor = new Date(Date.UTC(
     nowIst.getUTCFullYear(), nowIst.getUTCMonth(), nowIst.getUTCDate()
   ));
@@ -178,7 +178,7 @@ function round2(v: number): number {
  */
 export function demoQuote(inst: DemoInstrument, lastClose: number, now = new Date()): Quote {
   const minuteOfDay = (() => {
-    const ist = new Date(now.getTime() + (330 + now.getTimezoneOffset()) * 60000);
+    const ist = istShifted(now);
     return ist.getUTCHours() * 60 + ist.getUTCMinutes();
   })();
   const rnd = mulberry32(symbolSeed(inst.symbol) ^ (minuteOfDay * 2654435761));

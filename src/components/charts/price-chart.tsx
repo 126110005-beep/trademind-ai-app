@@ -54,7 +54,7 @@ export function PriceChart({ candles, overlays, markers, height = 420 }: PriceCh
   const mainRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const volRef = useRef<ISeriesApi<"Histogram"> | null>(null);
   const overlayRefs = useRef<ISeriesApi<"Line">[]>([]);
-  const rsiRef = useRef<ISeriesApi<"Line"> | ISeriesApi<"Histogram"> | null>(null);
+  const indicatorRefs = useRef<(ISeriesApi<"Line"> | ISeriesApi<"Histogram">)[]>([]);
   const markersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
 
   useEffect(() => {
@@ -97,6 +97,7 @@ export function PriceChart({ candles, overlays, markers, height = 420 }: PriceCh
       mainRef.current = null;
       volRef.current = null;
       overlayRefs.current = [];
+      indicatorRefs.current = [];
       markersRef.current = null;
     };
   }, [height]);
@@ -127,10 +128,8 @@ export function PriceChart({ candles, overlays, markers, height = 420 }: PriceCh
     // Clear old overlays
     for (const s of overlayRefs.current) chart.removeSeries(s);
     overlayRefs.current = [];
-    if (rsiRef.current) {
-      chart.removeSeries(rsiRef.current);
-      rsiRef.current = null;
-    }
+    for (const s of indicatorRefs.current) chart.removeSeries(s as ISeriesApi<"Line">);
+    indicatorRefs.current = [];
 
     const closes = candles.map((c) => c.close);
     const addLine = (data: { time: Time; value: number }[], color: string, title: string, width: 1 | 2 = 1) => {
@@ -166,7 +165,7 @@ export function PriceChart({ candles, overlays, markers, height = 420 }: PriceCh
       s.setData(
         candles.map((c, i) => ({ time: c.ts as Time, value: r[i] })).filter((d) => Number.isFinite(d.value))
       );
-      rsiRef.current = s;
+      indicatorRefs.current.push(s);
     }
     if (overlays?.macd) {
       const m = macdCalc(closes);
@@ -179,7 +178,7 @@ export function PriceChart({ candles, overlays, markers, height = 420 }: PriceCh
       s.setData(
         candles.map((c, i) => ({ time: c.ts as Time, value: m.hist[i] })).filter((d) => Number.isFinite(d.value))
       );
-      rsiRef.current = s;
+      indicatorRefs.current.push(s);
     }
 
     if (markersRef.current) {

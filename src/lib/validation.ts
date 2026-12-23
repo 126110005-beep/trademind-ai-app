@@ -47,19 +47,20 @@ export const watchlistCreateSchema = z.object({
   name: z.string().trim().min(1).max(40),
 });
 
-export const watchlistItemAddSchema = z.object({
-  symbol: z.string().trim().min(1).max(24),
-});
-
 export const reorderSchema = z.object({
   order: z.array(z.string().min(1)).max(100),
 });
 
+// NSE/BSE tickers can contain digits, '_', '-', '.' and '&' (for example M&M).
 export const symbolParamSchema = z
   .string()
   .trim()
   .toUpperCase()
-  .regex(/^[A-Z0-9_\-]{1,24}$/, "Invalid symbol");
+  .regex(/^[A-Z0-9_.&\-]{1,24}$/, "Invalid symbol");
+
+export const watchlistItemAddSchema = z.object({
+  symbol: symbolParamSchema,
+});
 
 export const candlesQuerySchema = z.object({
   timeframe: z.enum(["1D", "1W", "1M"]).default("1D"),
@@ -98,7 +99,7 @@ export const backtestConfigSchema = z.object({
   gstPct: z.number().default(18),
   stampDutyPct: z.number().default(0.015),
   product: z.enum(["DELIVERY", "INTRADAY"]).default("DELIVERY"),
-  benchmark: z.string().default("NIFTY50"),
+  benchmark: symbolParamSchema.default("NIFTY50"),
   riskFreePct: z.number().min(0).max(15).default(6),
   trainTestSplitPct: z.number().min(0).max(90).default(70),
   walkForward: z

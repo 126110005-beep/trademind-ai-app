@@ -23,8 +23,14 @@ const GET = handler(async () => {
   });
   return jsonOk({
     runs: runs.map((r) => {
-      const parsed = JSON.parse(r.paramsJson) as { params: Record<string, number> };
-      return { ...r, params: parsed.params ?? {}, paramsJson: undefined };
+      let params: Record<string, number> = {};
+      try {
+        const parsed = JSON.parse(r.paramsJson) as { params?: Record<string, number> };
+        params = parsed.params ?? {};
+      } catch {
+        params = {};
+      }
+      return { ...r, params, paramsJson: undefined };
     }),
   });
 });

@@ -15,7 +15,11 @@ const GET = handler(async (req: NextRequest, ctx: { params: Promise<Record<strin
   if (!inst) {
     return jsonOk({ error: { code: "NOT_FOUND", message: `Unknown instrument ${symbol}` } }, { status: 404 });
   }
-  const { candles, source, missingBars } = await getCandles(symbol, { limit: 1500 });
+  const { candles, source, missingBars } = await getCandles(symbol, {
+    limit: q.limit,
+    ...(q.from ? { from: q.from } : {}),
+    ...(q.to ? { to: q.to } : {}),
+  });
 
   let series = candles;
   if (q.timeframe === "1W") series = aggregate(candles, "week");

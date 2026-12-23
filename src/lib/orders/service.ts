@@ -263,9 +263,9 @@ export async function applyFill(
   brokerOrderId: string | null,
   brokerMessage?: string
 ): Promise<Order> {
-  const order = await prisma.$transaction(async (tx) => {
+  const { order, changed } = await prisma.$transaction(async (tx) => {
     let o = await tx.order.findUniqueOrThrow({ where: { id: orderId } });
-    if (isTerminal(o.status)) return o;
+    if (isTerminal(o.status)) return { order: o, changed: false };
     if (o.status === "ACCEPTED" || o.status === "SUBMITTED") assertTransition(o.status, "FILLED");
     o = await tx.order.update({
       where: { id: orderId },
@@ -328,11 +328,11 @@ export async function applyFill(
       }
     }
     await tx.fill.create({ data: { orderId, userId, quantity: qty, price, charges, realizedPnl: grossRealized } });
-    return o;
+    return { order: o, changed: true };
   });
   // Audit AFTER the transaction commits: audit writes to the same DB and a
   // nested write inside the transaction deadlocks on SQLite.
-  if (order.status === "FILLED") {
+  if (changed && order.status === "FILLED") {
     await audit({ userId, category: "ORDER", action: "ORDER.FILLED", target: orderId, detail: { price, qty, charges, mode: order.mode } });
   }
   return order;
@@ -345,7 +345,12 @@ export async function cancelOrder(user: SessionUser, orderId: string, ip: string
   if (isTerminal(order.status)) throw new OrderError(409, "TERMINAL", "Order is already final and cannot be cancelled");
   if (!canCancel(order.status)) throw new OrderError(409, "NOT_CANCELLABLE", "Order cannot be cancelled in current state");
 
-  const adapter = await getBrokerAdapter({ mode: order.mode, userId: order.userId });
+  let adapter: BrokerAdapter;
+  try {
+    adapter = await getBrokerAdapter({ mode: order.mode, userId: order.userId });
+  } catch (e) {
+    throw new OrderError(409, "BROKER_NOT_READY", e instanceof Error ? e.message : "Broker is not ready");
+  }
   if (order.brokerOrderId) {
     const res = await adapter.cancelOrder(order.brokerOrderId);
     if (!res.ok) {
@@ -442,7 +447,12 @@ async function reconcileOne(input: Order): Promise<boolean> {
   }
 
   if (remote?.status === "COMPLETE" && remote.avgFillPrice) {
-    await applyFill(order.id, order.userId, remote.avgFillPrice, remote.filledQty || order.quantity, 0, order.brokerOrderId, remote.message);
+    const filledQty = remote.filledQty || order.quantity;
+    const charges = computeCharges(remote.avgFillPrice, filledQty, order.side, {
+      ...getPaperFeeConfig(),
+      product: order.product,
+    });
+    await applyFill(order.id, order.userId, remote.avgFillPrice, filledQty, charges.total, order.brokerOrderId, remote.message);
     await auditReconciled("ORDER.RECONCILED_FILLED", { price: remote.avgFillPrice });
     return true;
   }

@@ -300,15 +300,16 @@ export function runBacktest(args: RunBacktestArgs): BacktestResult {
     const defB = sweepDefB;
     const steps = config.sensitivity.steps;
     const cells: SensitivityCell[] = [];
+    const roundFor = (def: { step: number }, v: number) =>
+      def.step >= 1 ? Math.round(v) : Math.round(v * 100) / 100;
     for (let a = 0; a < steps; a++) {
       for (let b = 0; b < steps; b++) {
         const va = interpolate(defA.min, defA.max, a, steps);
         const vb = interpolate(defB.min, defB.max, b, steps);
-        const isBInt = defB.step >= 1;
         const p = {
           ...params,
-          [paramA]: Math.round(va),
-          [paramB]: isBInt ? Math.round(vb) : Math.round(vb * 100) / 100,
+          [paramA]: roundFor(defA, va),
+          [paramB]: roundFor(defB, vb),
         };
         try {
           const run = runSingle(candles, p, { ...config, sensitivity: { ...config.sensitivity, enabled: false } }, args.benchmarkCandles);
