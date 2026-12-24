@@ -1,5 +1,5 @@
-import type { Prisma } from "@prisma/client";
-import { prisma } from "@/lib/prisma";
+import { and } from "@prisma/orm-postgres/orm-client";
+import { orm, type Orm } from "@/lib/prisma";
 import { isLiveTradingEnabled } from "@/lib/env";
 import { istDateString } from "@/lib/ist";
 import { readDailyCounter } from "@/lib/rate-limit";
@@ -47,10 +47,10 @@ const inr = (n: number) => `₹${Math.round(n).toLocaleString("en-IN")}`;
  */
 export async function runRiskChecks(
   input: RiskCheckInput,
-  db: Prisma.TransactionClient = prisma
+  db: Orm = orm
 ): Promise<RiskCheckResult> {
   const checks: RiskCheckResult["checks"] = [];
-  const settings = await db.riskSetting.findUnique({ where: { userId: input.userId } });
+  const settings = await db.RiskSetting.where({ userId: input.userId }).first();
   const maxOrderValue = settings?.maxOrderValue ?? 100000;
   const maxExposure = settings?.maxGrossExposure ?? 500000;
   const dailyLossLimit = settings?.dailyLossLimit ?? 50000;
@@ -104,11 +104,13 @@ export async function runRiskChecks(
   let dayPnl = input.brokerDayPnl ?? 0;
   if (input.mode === "PAPER") {
     const dayStart = new Date(`${istDateString()}T00:00:00+05:30`);
-    const dayFills = await db.fill.findMany({
-      where: { userId: input.userId, at: { gte: dayStart }, order: { mode: "PAPER" } },
-      select: { realizedPnl: true, charges: true },
-    });
-    dayPnl = dayFills.reduce((a, f) => a + f.realizedPnl - f.charges, 0);
+    // Paper fills only: the mode lives on the order, so include it and filter.
+    const dayFills = await db.Fill.where((m) => and(m.userId.eq(input.userId), m.at.gte(dayStart)))
+      .include("order")
+      .all();
+    dayPnl = dayFills
+      .filter((f) => f.order.mode === "PAPER")
+      .reduce((a, f) => a + f.realizedPnl - f.charges, 0);
   }
   checks.push({
     name: "daily_loss_limit",

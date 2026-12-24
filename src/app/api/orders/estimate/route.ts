@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { prisma } from "@/lib/prisma";
+import { orm } from "@/lib/prisma";
 import { z } from "zod";
 import { symbolParamSchema } from "@/lib/validation";
 import { getQuotes } from "@/lib/market/data";
@@ -44,10 +44,8 @@ const POST = handler(async (req: NextRequest) => {
 
   const value = refPrice * input.quantity;
   const charges = estimateOrderCharges(refPrice, input.quantity, input.side, input.product);
-  const account = await prisma.portfolioAccount.findUnique({ where: { userId: user.id } });
-  const position = await prisma.position.findUnique({
-    where: { userId_symbol_product: { userId: user.id, symbol: input.symbol, product: input.product } },
-  });
+  const account = await orm.PortfolioAccount.where({ userId: user.id }).first();
+  const position = await orm.Position.where({ userId: user.id, symbol: input.symbol, product: input.product }).first();
 
   return jsonOk({
     refPrice,

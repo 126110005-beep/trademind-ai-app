@@ -1,5 +1,5 @@
-import { Prisma } from "@prisma/client";
-import { prisma } from "@/lib/prisma";
+import { and, or } from "@prisma/orm-postgres/orm-client";
+import { db, orm, type Orm } from "@/lib/prisma";
 import { audit } from "@/lib/audit";
 import { logger } from "@/lib/log";
 import { incrementDailyCounter } from "@/lib/rate-limit";
@@ -9,7 +9,12 @@ import { paperLimitFillPrice } from "@/lib/market/mock-broker";
 import { getBrokerAdapter } from "@/lib/market/upstox";
 import { canCancel, isTerminal, sourcesFor } from "./state-machine";
 import { runRiskChecks, type RiskCheckResult } from "./risk";
-import type { Order, OrderMode, OrderSide, OrderStatus, OrderType, ProductType } from "@prisma/client";
+import type { Order, OrderMode, OrderSide, OrderStatus, OrderType, ProductType } from "@/lib/db-types";
+
+/** Column values an order update may set. */
+type OrderPatch = Partial<Omit<Order, "id" | "userId" | "idempotencyKey" | "createdAt">>;
+
+/** Transaction options for the order ledger. */
 import type { BrokerAdapter, PlaceOrderResult, Quote, RemoteOrder } from "@/lib/market/types";
 import type { SessionUser } from "@/lib/auth/session";
 
@@ -39,19 +44,19 @@ export interface PlaceOrderInput {
 const OPEN_STATUSES: OrderStatus[] = ["PENDING_SUBMIT", "SUBMITTED", "ACCEPTED", "PARTIALLY_FILLED"];
 const STARTING_CASH = 1000000;
 // Generous limits: every statement is a network round trip on a hosted database.
-const TX_OPTIONS = { maxWait: 10_000, timeout: 20_000 };
+// Prisma 8 has no `maxWait`; the pool's connectionTimeoutMillis bounds the wait for a connection.
+const TX_OPTIONS = { timeout: 20_000 };
 
 /**
  * Serialises all money-moving work for one user. Writing the account row first
  * takes its row lock (Postgres) or the write lock (SQLite), so a second
  * transaction for the same user waits here and then reads committed state.
  */
-async function lockAccount(tx: Prisma.TransactionClient, userId: string) {
-  return tx.portfolioAccount.upsert({
-    where: { userId },
-    create: { userId, cash: STARTING_CASH, startingCash: STARTING_CASH },
-    update: { cash: { increment: 0 } },
-  });
+async function lockAccount(o: Orm, userId: string) {
+  await o.PortfolioAccount.upsert({ create: { userId, cash: STARTING_CASH, startingCash: STARTING_CASH }, update: {}, conflictOn: ["userId"] });
+  // SELECT ... FOR UPDATE: the lock is what serialises the ledger.
+  const row = await o.PortfolioAccount.where({ userId }).forUpdate().firstOrThrow();
+  return row;
 }
 
 /**
@@ -61,15 +66,15 @@ async function lockAccount(tx: Prisma.TransactionClient, userId: string) {
 async function transition(
   orderId: string,
   to: OrderStatus,
-  data: Prisma.OrderUpdateManyMutationInput = {},
+  data: OrderPatch = {},
   from: OrderStatus[] = sourcesFor(to)
 ): Promise<{ order: Order; changed: boolean }> {
-  const { count } = await prisma.order.updateMany({
-    where: { id: orderId, status: { in: from } },
-    data: { ...data, status: to },
+  const updated = await orm.Order.where((m) => and(m.id.eq(orderId), m.status.in(from))).updateAll({
+    ...data,
+    status: to,
   });
-  const order = await prisma.order.findUniqueOrThrow({ where: { id: orderId } });
-  return { order, changed: count === 1 };
+  const order = await orm.Order.where({ id: orderId }).firstOrThrow();
+  return { order, changed: updated.length === 1 };
 }
 
 /** A repeated idempotency key must describe the same order, not just any order. */
@@ -131,7 +136,7 @@ async function readBrokerSnapshot(adapter: BrokerAdapter, input: PlaceOrderInput
 
 /** Risk-check inputs, read inside the transaction that will create the order. */
 async function readRiskPosition(
-  tx: Prisma.TransactionClient,
+  o: Orm,
   userId: string,
   input: PlaceOrderInput,
   paperCash: number,
@@ -140,9 +145,9 @@ async function readRiskPosition(
   // Resting (non-terminal) orders RESERVE cash, exposure and holdings —
   // otherwise several open limit orders each pass on their own and overfill
   // together once they fill. Paper and live orders never reserve each other.
-  const resting = await tx.order.findMany({
-    where: { userId, mode: input.mode, status: { in: OPEN_STATUSES } },
-  });
+  const resting = await o.Order.where((m) =>
+    and(m.userId.eq(userId), m.mode.eq(input.mode), m.status.in(OPEN_STATUSES))
+  ).all();
   const openValue = (o: Order) => (o.estimatedValue * Math.max(0, o.quantity - o.filledQty)) / o.quantity;
   const cashNeeded = (o: Order) => {
     const value = openValue(o);
@@ -168,7 +173,7 @@ async function readRiskPosition(
     };
   }
 
-  const positions = await tx.position.findMany({ where: { userId } });
+  const positions = await o.Position.where({ userId }).all();
   return {
     grossExposureNow:
       positions.reduce((a, p) => a + Math.max(0, p.quantity) * p.avgPrice, 0) + restingBuyValue,
@@ -208,7 +213,7 @@ export async function placeOrder(
   }
 
   // Idempotency: fast path.
-  const existing = await prisma.order.findUnique({ where: { idempotencyKey } });
+  const existing = await orm.Order.where({ idempotencyKey }).first();
   if (existing) {
     assertSameRequest(existing, user.id, input, limitPrice);
     return existing;
@@ -262,12 +267,13 @@ export async function placeOrder(
     | { kind: "created"; order: Order };
   let decision: Decision;
   try {
-    decision = await prisma.$transaction(async (tx): Promise<Decision> => {
-      const account = await lockAccount(tx, user.id);
-      const twin = await tx.order.findUnique({ where: { idempotencyKey } });
+    decision = await db.transaction(async (tx): Promise<Decision> => {
+      const o = tx.orm.public;
+      const account = await lockAccount(o, user.id);
+      const twin = await o.Order.where({ idempotencyKey }).first();
       if (twin) return { kind: "duplicate", order: twin };
 
-      const position = await readRiskPosition(tx, user.id, input, account.cash, broker);
+      const position = await readRiskPosition(o, user.id, input, account.cash, broker);
       const risk = await runRiskChecks(
         {
           userId: user.id,
@@ -283,32 +289,30 @@ export async function placeOrder(
           automated: input.automated,
           ...position,
         },
-        tx
+        o
       );
       if (!risk.ok) return { kind: "blocked", risk };
 
-      const order = await tx.order.create({
-        data: {
-          userId: user.id,
-          idempotencyKey,
-          mode: input.mode,
-          symbol: input.symbol,
-          side: input.side,
-          quantity: input.quantity,
-          orderType: input.orderType,
-          product: input.product,
-          limitPrice,
-          estimatedValue,
-          riskChecksJson: JSON.stringify(risk.checks),
-          status: "PENDING_SUBMIT",
-        },
+      const order = await o.Order.create({
+        userId: user.id,
+        idempotencyKey,
+        mode: input.mode,
+        symbol: input.symbol,
+        side: input.side,
+        quantity: input.quantity,
+        orderType: input.orderType,
+        product: input.product,
+        limitPrice,
+        estimatedValue,
+        riskChecksJson: JSON.stringify(risk.checks),
+        status: "PENDING_SUBMIT",
       });
-      await incrementDailyCounter(user.id, "ORDER", tx);
+      await incrementDailyCounter(user.id, "ORDER", o);
       return { kind: "created", order };
     }, TX_OPTIONS);
   } catch (e) {
-    // P2002 = unique violation: the same key was used concurrently by another user.
-    const dup = await prisma.order.findUnique({ where: { idempotencyKey } });
+    // Unique violation: the same key was used concurrently by another user.
+    const dup = await orm.Order.where({ idempotencyKey }).first();
     if (!dup) throw e;
     decision = { kind: "duplicate", order: dup };
   }
@@ -423,7 +427,9 @@ export async function placeOrder(
     await audit({ userId: user.id, category: "ORDER", action: "ORDER.ACCEPTED", target: order.id, detail: { message: result.message, mode: input.mode }, ip });
   } else if (!accepted.order.brokerOrderId) {
     // Something else moved the order first; never lose the broker's id.
-    return prisma.order.update({ where: { id: order.id }, data: { brokerOrderId: result.brokerOrderId } });
+    const updated = await orm.Order.where({ id: order.id }).updateFirst({ brokerOrderId: result.brokerOrderId });
+    if (!updated) throw new Error("Order row disappeared while recording the broker id");
+    return updated;
   }
   return accepted.order;
 }
@@ -449,11 +455,12 @@ export interface FillInput {
  * that did fill. `changed` is false when the order was already final.
  */
 export async function applyFill(fill: FillInput): Promise<{ order: Order; changed: boolean }> {
-  const { userId } = await prisma.order.findUniqueOrThrow({ where: { id: fill.orderId }, select: { userId: true } });
+  const { userId } = await orm.Order.where({ id: fill.orderId }).select("userId").firstOrThrow();
 
-  const result = await prisma.$transaction(async (tx) => {
-    const account = await lockAccount(tx, userId);
-    const before = await tx.order.findUniqueOrThrow({ where: { id: fill.orderId } });
+  const result = await db.transaction(async (tx) => {
+    const o = tx.orm.public;
+    const account = await lockAccount(o, userId);
+    const before = await o.Order.where({ id: fill.orderId }).firstOrThrow();
     const unchanged = { order: before, changed: false, qty: 0, price: 0, charges: 0 };
     if (!sourcesFor(fill.status).includes(before.status)) return unchanged;
 
@@ -470,24 +477,23 @@ export async function applyFill(fill: FillInput): Promise<{ order: Order; change
     const charges = qty > 0 ? Math.max(0, totalCharges - before.charges) : 0;
 
     // The WHERE clause is the guard: a cancel does not take the account lock.
-    const { count } = await tx.order.updateMany({
-      where: { id: before.id, status: before.status, filledQty: before.filledQty },
-      data: {
-        status: fill.status,
-        ...(qty > 0 ? { filledQty, avgFillPrice: fill.avgPrice, charges: before.charges + charges } : {}),
-        brokerOrderId: fill.brokerOrderId ?? before.brokerOrderId,
-        brokerMessage: fill.brokerMessage ?? before.brokerMessage,
-        ...(isTerminal(fill.status) ? { finalAt: new Date() } : {}),
-      },
+    const updated = await o.Order.where((m) =>
+      and(m.id.eq(before.id), m.status.eq(before.status), m.filledQty.eq(before.filledQty))
+    ).updateAll({
+      status: fill.status,
+      ...(qty > 0 ? { filledQty, avgFillPrice: fill.avgPrice, charges: before.charges + charges } : {}),
+      brokerOrderId: fill.brokerOrderId ?? before.brokerOrderId,
+      brokerMessage: fill.brokerMessage ?? before.brokerMessage,
+      ...(isTerminal(fill.status) ? { finalAt: new Date() } : {}),
     });
-    const order = await tx.order.findUniqueOrThrow({ where: { id: before.id } });
-    if (count === 0) return { ...unchanged, order };
+    const order = await o.Order.where({ id: before.id }).firstOrThrow();
+    if (updated.length === 0) return { ...unchanged, order };
 
     if (qty > 0) {
       // The paper ledger is ours; live cash and positions live at the broker.
       const realizedPnl =
-        order.mode === "PAPER" ? await bookPaperLedger(tx, account.userId, order, qty, price, charges) : 0;
-      await tx.fill.create({ data: { orderId: order.id, userId, quantity: qty, price, charges, realizedPnl } });
+        order.mode === "PAPER" ? await bookPaperLedger(o, account.userId, order, qty, price, charges) : 0;
+      await o.Fill.create({ orderId: order.id, userId, quantity: qty, price, charges, realizedPnl });
     }
     return { order, changed: true, qty, price, charges };
   }, TX_OPTIONS);
@@ -507,7 +513,7 @@ export async function applyFill(fill: FillInput): Promise<{ order: Order; change
 
 /** Moves paper cash and the (symbol, product) position. Returns gross realised P&L. */
 async function bookPaperLedger(
-  tx: Prisma.TransactionClient,
+  o: Orm,
   userId: string,
   order: Order,
   qty: number,
@@ -515,17 +521,12 @@ async function bookPaperLedger(
   charges: number
 ): Promise<number> {
   const signedQty = order.side === "BUY" ? qty : -qty;
-  await tx.portfolioAccount.update({
-    where: { userId },
-    data: { cash: { increment: -signedQty * price - charges } },
-  });
-  const existing = await tx.position.findUnique({
-    where: { userId_symbol_product: { userId, symbol: order.symbol, product: order.product } },
-  });
+  // The caller holds the account lock, so this read-then-write cannot race.
+  const account = await o.PortfolioAccount.where({ userId }).firstOrThrow();
+  await o.PortfolioAccount.where({ userId }).updateFirst({ cash: account.cash - signedQty * price - charges });
+  const existing = await o.Position.where({ userId, symbol: order.symbol, product: order.product }).first();
   if (!existing) {
-    await tx.position.create({
-      data: { userId, symbol: order.symbol, product: order.product, quantity: signedQty, avgPrice: price },
-    });
+    await o.Position.create({ userId, symbol: order.symbol, product: order.product, quantity: signedQty, avgPrice: price });
     return 0;
   }
   const oldQty = existing.quantity;
@@ -547,14 +548,12 @@ async function bookPaperLedger(
     : sameDirection
       ? (existing.avgPrice * Math.abs(oldQty) + price * qty) / (Math.abs(oldQty) + qty)
       : price; // full close (avg irrelevant) or reversal
-  await tx.position.update({
-    where: { id: existing.id },
-    data: {
-      quantity: newQty,
-      avgPrice: newAvg,
-      ...(closedQty > 0 ? { realizedPnl: { increment: grossRealized - charges } } : {}),
-    },
+  const updatedPosition = await o.Position.where({ id: existing.id }).updateFirst({
+    quantity: newQty,
+    avgPrice: newAvg,
+    ...(closedQty > 0 ? { realizedPnl: existing.realizedPnl + grossRealized - charges } : {}),
   });
+  if (!updatedPosition) throw new Error("Position row disappeared during the ledger write");
   return grossRealized;
 }
 
@@ -565,7 +564,7 @@ async function bookPaperLedger(
  * returned order keeps its open status and the reconciler keeps polling it.
  */
 export async function cancelOrder(user: SessionUser, orderId: string, ip: string): Promise<Order> {
-  let order = await prisma.order.findUnique({ where: { id: orderId } });
+  let order = await orm.Order.where({ id: orderId }).first();
   if (!order || order.userId !== user.id) throw new OrderError(404, "NOT_FOUND", "Order not found");
   if (isTerminal(order.status)) throw new OrderError(409, "TERMINAL", "Order is already final and cannot be cancelled");
   if (!canCancel(order.status)) throw new OrderError(409, "NOT_CANCELLABLE", "Order cannot be cancelled in current state");
@@ -613,7 +612,7 @@ export async function cancelOrder(user: SessionUser, orderId: string, ip: string
   // order may have filled, fully or partly, before the cancel arrived.
   const remote = await adapter.getOrder(order.brokerOrderId).catch(() => null);
   if (remote) await settleFromBroker(order, remote);
-  const current = await prisma.order.findUniqueOrThrow({ where: { id: order.id } });
+  const current = await orm.Order.where({ id: order.id }).firstOrThrow();
   if (isTerminal(current.status)) {
     await audit({ userId: user.id, category: "ORDER", action: current.status === "CANCELLED" ? "ORDER.CANCELLED" : "ORDER.CANCEL_TOO_LATE", target: order.id, detail: { mode: order.mode, status: current.status, filledQty: current.filledQty }, ip });
     return current;
@@ -623,10 +622,11 @@ export async function cancelOrder(user: SessionUser, orderId: string, ip: string
     throw new OrderError(502, "CANCEL_FAILED", res.message);
   }
   await audit({ userId: user.id, category: "ORDER", action: "ORDER.CANCEL_REQUESTED", target: order.id, detail: { mode: order.mode }, ip });
-  return prisma.order.update({
-    where: { id: order.id },
-    data: { brokerMessage: "Cancel requested — waiting for the broker to confirm" },
+  const requested = await orm.Order.where({ id: order.id }).updateFirst({
+    brokerMessage: "Cancel requested — waiting for the broker to confirm",
   });
+  if (!requested) throw new Error("Order row disappeared while recording the cancel request");
+  return requested;
 }
 
 const RECONCILE_GIVE_UP_MS = 24 * 3600_000;
@@ -642,18 +642,18 @@ const RECONCILE_GIVE_UP_MS = 24 * 3600_000;
  */
 export async function reconcileStuckOrders(userId: string): Promise<number> {
   const cutoff = new Date(Date.now() - 60_000);
-  const stuck = await prisma.order.findMany({
-    where: {
-      userId,
-      createdAt: { lt: cutoff },
-      OR: [
-        { status: { in: ["PENDING_SUBMIT", "SUBMITTED"] } },
+  const stuck = await orm.Order.where((m) =>
+    and(
+      m.userId.eq(userId),
+      m.createdAt.lt(cutoff),
+      or(
+        m.status.in(["PENDING_SUBMIT", "SUBMITTED"]),
         // Live resting orders fill or cancel at the broker, not locally —
         // poll them so missed fills/cancels are resolved.
-        { mode: "LIVE", status: { in: ["ACCEPTED", "PARTIALLY_FILLED"] } },
-      ],
-    },
-  });
+        and(m.mode.eq("LIVE"), m.status.in(["ACCEPTED", "PARTIALLY_FILLED"]))
+      )
+    )
+  ).all();
   if (stuck.length === 0) return 0;
   let fixed = 0;
   for (const order of stuck) {
@@ -663,9 +663,11 @@ export async function reconcileStuckOrders(userId: string): Promise<number> {
       logger.error("order_reconcile_failed", { orderId: order.id, err: String(e) });
     }
   }
-  await prisma.portfolioAccount
-    .updateMany({ where: { userId }, data: { lastReconciledAt: new Date() } })
-    .catch(() => undefined);
+  try {
+    await orm.PortfolioAccount.where({ userId }).updateAll({ lastReconciledAt: new Date() });
+  } catch {
+    // Best effort: a failed stamp must not fail the reconcile.
+  }
   return fixed;
 }
 
@@ -779,12 +781,11 @@ async function adoptFromOrderBook(order: Order, adapter: BrokerAdapter): Promise
   const book = await adapter.getOrderBook().catch(() => []);
   const match = book.find((b) => b.tag === order.id && b.brokerOrderId);
   if (!match) return order;
-  await prisma.order.updateMany({
-    where: { id: order.id, brokerOrderId: null },
-    data: { brokerOrderId: match.brokerOrderId },
+  await orm.Order.where((m) => and(m.id.eq(order.id), m.brokerOrderId.isNull())).updateAll({
+    brokerOrderId: match.brokerOrderId,
   });
   await auditReconciled(order, "ORDER.RECONCILED_ADOPTED", { brokerOrderId: match.brokerOrderId });
-  return prisma.order.findUniqueOrThrow({ where: { id: order.id } });
+  return orm.Order.where({ id: order.id }).firstOrThrow();
 }
 
 /**
@@ -793,19 +794,24 @@ async function adoptFromOrderBook(order: Order, adapter: BrokerAdapter): Promise
  * user when they open their portfolio or orders.
  */
 export async function processPendingPaperLimits(userId?: string): Promise<number> {
-  const resting = await prisma.order.findMany({
-    where: { mode: "PAPER", status: "ACCEPTED", orderType: "LIMIT", ...(userId ? { userId } : {}) },
-    orderBy: { createdAt: "asc" },
-    take: 100,
-  });
+  const resting = await orm.Order.where((m) =>
+    and(
+      m.mode.eq("PAPER"),
+      m.status.eq("ACCEPTED"),
+      m.orderType.eq("LIMIT"),
+      ...(userId ? [m.userId.eq(userId)] : [])
+    )
+  )
+    .orderBy((m) => m.createdAt.asc())
+    .limit(100)
+    .all();
   if (resting.length === 0) return 0;
   // A resting order must not fill after its owner deleted the account or while
   // their email is unverified. The kill switch pauses BUYs only: a resting SELL
   // closes a position, which stays allowed (see risk.ts).
-  const owners = await prisma.user.findMany({
-    where: { id: { in: [...new Set(resting.map((o) => o.userId))] } },
-    select: { id: true, killSwitch: true, deletedAt: true, emailVerified: true },
-  });
+  const owners = await orm.User.where((m) => m.id.in([...new Set(resting.map((o) => o.userId))]))
+    .select("id", "killSwitch", "deletedAt", "emailVerified")
+    .all();
   const ownerById = new Map(owners.map((u) => [u.id, u]));
   const fillable = resting.filter((o) => {
     const owner = ownerById.get(o.userId);
@@ -864,25 +870,13 @@ export function getPaperFeeConfig(): FeeConfig {
 }
 
 export async function ensureUserDefaults(userId: string): Promise<void> {
-  await prisma.portfolioAccount.upsert({
-    where: { userId },
-    create: { userId, cash: STARTING_CASH, startingCash: STARTING_CASH },
-    update: {},
-  });
-  await prisma.riskSetting.upsert({
-    where: { userId },
-    create: {
+  await orm.PortfolioAccount.upsert({ create: { userId, cash: STARTING_CASH, startingCash: STARTING_CASH }, update: {}, conflictOn: ["userId"] });
+  await orm.RiskSetting.upsert({ create: {
       userId,
       maxOrderValue: 100000,
       maxGrossExposure: 500000,
       dailyLossLimit: 50000,
       maxOrdersPerDay: 50,
-    },
-    update: {},
-  });
-  await prisma.brokerConnection.upsert({
-    where: { userId },
-    create: { userId, status: "NOT_CONNECTED" },
-    update: {},
-  });
+    }, update: {}, conflictOn: ["userId"] });
+  await orm.BrokerConnection.upsert({ create: { userId, status: "NOT_CONNECTED" }, update: {}, conflictOn: ["userId"] });
 }

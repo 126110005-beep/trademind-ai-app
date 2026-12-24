@@ -1,5 +1,5 @@
 import { checkEnv } from "@/lib/env";
-import { prisma } from "@/lib/prisma";
+import { pingDatabase } from "@/lib/prisma";
 import { getMarketStatus, marketDataSourceText } from "@/lib/market/data";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 
 export default async function StatusPage() {
   const env = checkEnv();
-  const dbOk = await prisma.$queryRaw`SELECT 1`.then(() => true, () => false);
+  const dbOk = await pingDatabase().then(() => true, () => false);
   const allOk = env.ok && dbOk;
   const market = getMarketStatus();
   const rows: { name: string; state: "operational" | "degraded" | "info"; detail: string }[] = [

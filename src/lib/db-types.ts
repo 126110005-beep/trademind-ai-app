@@ -1,0 +1,31 @@
+import type { Models } from "@/prisma/contract.d";
+
+/** Row types for each model, generated from the contract (src/prisma/contract.prisma). */
+export type User = Omit<Models.public_User, "watchlists" | "verificationTokens" | "backtests" | "orders" | "positions" | "account" | "fills" | "auditLogs" | "alerts" | "notifications" | "riskSetting" | "brokerConnection" | "savedStrategies" | "sessions">;
+export type Session = Omit<Models.public_Session, "user">;
+export type VerificationToken = Omit<Models.public_VerificationToken, "user">;
+export type Instrument = Models.public_Instrument;
+export type Candle = Models.public_Candle;
+export type Watchlist = Omit<Models.public_Watchlist, "user" | "items">;
+export type WatchlistItem = Omit<Models.public_WatchlistItem, "watchlist">;
+export type BacktestRun = Omit<Models.public_BacktestRun, "user">;
+export type SavedStrategy = Omit<Models.public_SavedStrategy, "user">;
+export type Order = Omit<Models.public_Order, "user" | "fills">;
+export type Fill = Omit<Models.public_Fill, "order" | "user">;
+export type Position = Omit<Models.public_Position, "user">;
+export type PortfolioAccount = Omit<Models.public_PortfolioAccount, "user">;
+export type AuditLog = Omit<Models.public_AuditLog, "user">;
+export type Alert = Omit<Models.public_Alert, "user">;
+export type Notification = Omit<Models.public_Notification, "user">;
+export type RiskSetting = Omit<Models.public_RiskSetting, "user">;
+export type BrokerConnection = Omit<Models.public_BrokerConnection, "user">;
+export type DailyRateLimit = Models.public_DailyRateLimit;
+export type OrderStatus = "PENDING_SUBMIT" | "SUBMITTED" | "ACCEPTED" | "PARTIALLY_FILLED" | "FILLED" | "CANCELLED" | "REJECTED" | "FAILED";
+export type OrderMode = "PAPER" | "LIVE";
+export type OrderSide = "BUY" | "SELL";
+export type OrderType = "MARKET" | "LIMIT";
+export type ProductType = "DELIVERY" | "INTRADAY";
+export type TokenPurpose = "EMAIL_VERIFY" | "PASSWORD_RESET";
+export type AlertKind = "PRICE_ABOVE" | "PRICE_BELOW" | "RSI_ABOVE" | "RSI_BELOW" | "SMA200_CROSS_ABOVE" | "SMA200_CROSS_BELOW" | "HIGH_52W_BREAKOUT";
+export type AlertStatus = "ACTIVE" | "TRIGGERED" | "CANCELLED";
+export type BrokerStatus = "NOT_CONNECTED" | "CONNECTED" | "EXPIRED" | "REVOKED" | "ERROR";

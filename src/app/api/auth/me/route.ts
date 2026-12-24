@@ -1,11 +1,11 @@
 import { handler, jsonOk, requireUser } from "@/lib/http";
-import { prisma } from "@/lib/prisma";
+import { orm } from "@/lib/prisma";
 
 export const runtime = "nodejs";
 
 const GET = handler(async () => {
   const user = await requireUser({ requireVerified: false });
-  const full = await prisma.user.findUnique({ where: { id: user.id } });
+  const full = await orm.User.where({ id: user.id }).first();
   return jsonOk({
     user: {
       id: user.id,

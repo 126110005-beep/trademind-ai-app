@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
-import { prisma } from "@/lib/prisma";
+import * as dbModule from "@/lib/prisma";
 import { GET } from "@/app/api/health/route";
 
 describe("health endpoint", () => {
@@ -13,7 +13,7 @@ describe("health endpoint", () => {
     const originalKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
     process.env.NEXT_PUBLIC_SUPABASE_URL = "";
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "";
-    vi.spyOn(prisma, "$queryRaw").mockRejectedValue(new Error("database unavailable"));
+    vi.spyOn(dbModule, "pingDatabase").mockRejectedValue(new Error("database unavailable"));
 
     try {
       const response = await GET(

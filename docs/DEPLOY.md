@@ -15,18 +15,17 @@ credentials required) and **B) the demo→real upgrade path** (Upstox data + liv
 2. Settings → Database → Connection string → **URI** (use the pooled `:6543` connection for
    serverless). It looks like:
    `postgresql://postgres.<ref>:<password>@aws-0-<region>.pooler.supabase.com:6543/postgres`
-   The app automatically adds `pgbouncer=true&connection_limit=1` for Supabase pooler URLs
-   on port 6543 (required for Prisma through the transaction pooler).
-3. Switch Prisma to Postgres. This edits `prisma/schema.prisma` in your checkout; do not commit
-   that change. Builds do it by themselves.
+   For pooler URLs on port 6543 the app caps its connection pool at one connection. Prisma 8
+   has no `pgbouncer` URL flag; see docs/PRISMA8.md for the open pooler question.
+3. Create the schema on Supabase from your machine. Prisma 8 reads the checked-in contract
+   (`src/prisma/contract.prisma`), so there is no generate or provider-switch step. `db init` only
+   adds what is missing, and it signs the database with the contract hash:
    ```bash
-   DATABASE_URL="postgresql://…:6543/postgres" node scripts/prepare-db.mjs
+   DATABASE_URL="postgresql://…:5432/postgres" npx prisma db init --yes
+   DATABASE_URL="postgresql://…:5432/postgres" npx tsx prisma/seed.ts
    ```
-4. Run the migration against Supabase from your machine:
-   ```bash
-   DATABASE_URL="postgresql://…:6543/postgres" npx prisma db push
-   DATABASE_URL="postgresql://…:6543/postgres" npx tsx prisma/seed.ts
-   ```
+   Use the direct connection (port 5432) for schema work. Do not run `db init` against a
+   database that already has the Prisma 6 schema without a backup; see docs/PRISMA8.md.
    (Seeding is optional on the server; the app also runs against an empty universe with an
    explicit "no instruments seeded" empty state. Seed for full functionality.)
 

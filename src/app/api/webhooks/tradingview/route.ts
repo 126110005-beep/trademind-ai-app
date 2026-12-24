@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import type { Order } from "@prisma/client";
-import { prisma } from "@/lib/prisma";
+import type { Order } from "@/lib/db-types";
+import { orm } from "@/lib/prisma";
 import { sharedRateLimit } from "@/lib/rate-limit";
 import { audit } from "@/lib/audit";
 import { logger } from "@/lib/log";
@@ -71,7 +71,7 @@ export async function POST(req: NextRequest) {
       (typeof body.token === "string" ? body.token : typeof body.secret === "string" ? body.secret : "");
     if (!token || token.length < 10) return fail(401, "UNAUTHORIZED", "Missing webhook token");
 
-    const user = await prisma.user.findUnique({ where: { webhookToken: hashToken(token) } });
+    const user = await orm.User.where({ webhookToken: hashToken(token) }).first();
     if (!user || user.deletedAt) return fail(401, "UNAUTHORIZED", "Invalid webhook token");
     if (!user.emailVerified) return fail(403, "EMAIL_UNVERIFIED", "Verify your email before using the webhook");
 
@@ -107,7 +107,7 @@ export async function POST(req: NextRequest) {
 
     // The same alert delivered twice must not trade twice. A different alert
     // that reuses the id is a mistake in the alert message, so say so.
-    const earlier = await prisma.order.findUnique({ where: { idempotencyKey } });
+    const earlier = await orm.Order.where({ idempotencyKey }).first();
     if (earlier) {
       if (
         earlier.symbol !== symbol ||

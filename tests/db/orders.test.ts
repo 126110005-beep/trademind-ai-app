@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { prisma } from "@/lib/prisma";
+import { notFound, orm } from "@/lib/prisma";
 import {
   applyFill,
   cancelOrder,
@@ -27,9 +27,9 @@ beforeAll(async () => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-const cashOf = async (userId: string) => (await prisma.portfolioAccount.findUniqueOrThrow({ where: { userId } })).cash;
-const positionOf = (userId: string) => prisma.position.findFirst({ where: { userId, symbol: "RELIANCE" } });
-const reload = (id: string) => prisma.order.findUniqueOrThrow({ where: { id }, include: { fills: true } });
+const cashOf = async (userId: string) => (await orm.PortfolioAccount.where({ userId }).firstOrThrow()).cash;
+const positionOf = (userId: string) => orm.Position.where({ userId, symbol: "RELIANCE" }).first();
+const reload = (id: string) => orm.Order.where({ id }).include("fills").firstOrThrow();
 
 describe("paper ledger under concurrency", () => {
   it("books a fill once when two requests report it at the same time", async () => {
@@ -48,7 +48,7 @@ describe("paper ledger under concurrency", () => {
 
   it("keeps parallel buys within the exposure limit and never overspends", async () => {
     const user = await createUser();
-    await prisma.riskSetting.update({ where: { userId: user.id }, data: { maxGrossExposure: 500_000 } });
+    await ((await orm.RiskSetting.where({ userId: user.id }).updateFirst({ maxGrossExposure: 500_000 })) ?? notFound("RiskSetting"));
     const quantity = Math.floor(90_000 / price);
     const results = await Promise.allSettled(
       Array.from({ length: 12 }, () => placeOrder(user, paperMarket({ quantity }), uniqueKey(), IP))
@@ -63,7 +63,7 @@ describe("paper ledger under concurrency", () => {
 
   it("never lets parallel buys take cash below zero", async () => {
     const user = await createUser();
-    await prisma.portfolioAccount.update({ where: { userId: user.id }, data: { cash: 200_000 } });
+    await ((await orm.PortfolioAccount.where({ userId: user.id }).updateFirst({ cash: 200_000 })) ?? notFound("PortfolioAccount"));
     const quantity = Math.floor(90_000 / price);
     await Promise.allSettled(
       Array.from({ length: 8 }, () => placeOrder(user, paperMarket({ quantity }), uniqueKey(), IP))
@@ -110,7 +110,7 @@ describe("placing orders", () => {
       placeOrder(user, paperLimit(), key, IP),
     ]);
     expect(a.id).toBe(b.id);
-    expect(await prisma.order.count({ where: { userId: user.id } })).toBe(1);
+    expect(await (await orm.Order.where({ userId: user.id }).aggregate((a) => ({ n: a.count() }))).n).toBe(1);
     await expect(placeOrder(user, paperLimit({ side: "SELL" }), key, IP)).rejects.toMatchObject({
       code: "IDEMPOTENCY_MISMATCH",
     });
@@ -148,7 +148,7 @@ describe("placing orders", () => {
   it("lets a user sell a position worth more than the order limit or after the daily loss limit", async () => {
     const user = await createUser();
     await placeOrder(user, paperMarket({ quantity: 10 }), uniqueKey(), IP);
-    await prisma.riskSetting.update({ where: { userId: user.id }, data: { maxOrderValue: 1000, dailyLossLimit: 1 } });
+    await ((await orm.RiskSetting.where({ userId: user.id }).updateFirst({ maxOrderValue: 1000, dailyLossLimit: 1 })) ?? notFound("RiskSetting"));
     await expect(placeOrder(user, paperMarket({ quantity: 1 }), uniqueKey(), IP)).rejects.toMatchObject({
       code: "RISK_BLOCKED",
     });
@@ -162,7 +162,7 @@ describe("resting paper limits", () => {
     const a = await placeOrder(mine, paperLimit(), uniqueKey(), IP);
     const b = await placeOrder(other, paperLimit(), uniqueKey(), IP);
     // Moves the limit above the market, as if the price had dropped to it.
-    await prisma.order.updateMany({ where: { id: { in: [a.id, b.id] } }, data: { limitPrice: price * 2 } });
+    await orm.Order.where((m) => m.id.in([a.id, b.id])).updateAll({ limitPrice: price * 2 });
 
     expect(await processPendingPaperLimits(mine.id)).toBe(1);
     expect((await reload(a.id)).status).toBe("FILLED");
@@ -174,9 +174,9 @@ describe("resting paper limits", () => {
     await placeOrder(user, paperMarket(), uniqueKey(), IP);
     const sell = await placeOrder(user, paperLimit({ side: "SELL", limitPrice: price * 5 }), uniqueKey(), IP);
     const buy = await placeOrder(user, paperLimit(), uniqueKey(), IP);
-    await prisma.order.update({ where: { id: sell.id }, data: { limitPrice: 1 } });
-    await prisma.order.update({ where: { id: buy.id }, data: { limitPrice: price * 2 } });
-    await prisma.user.update({ where: { id: user.id }, data: { killSwitch: true } });
+    await ((await orm.Order.where({ id: sell.id }).updateFirst({ limitPrice: 1 })) ?? notFound("Order"));
+    await ((await orm.Order.where({ id: buy.id }).updateFirst({ limitPrice: price * 2 })) ?? notFound("Order"));
+    await ((await orm.User.where({ id: user.id }).updateFirst({ killSwitch: true })) ?? notFound("User"));
 
     await processPendingPaperLimits(user.id);
     expect((await reload(sell.id)).status).toBe("FILLED");
@@ -191,7 +191,7 @@ describe("live orders (fake Upstox)", () => {
     await connectUpstox(user.id);
     return user;
   }
-  const latest = (userId: string) => prisma.order.findFirstOrThrow({ where: { userId }, orderBy: { createdAt: "desc" } });
+  const latest = (userId: string) => orm.Order.where({ userId }).orderBy((m) => m.createdAt.desc()).firstOrThrow();
 
   it.each([
     ["503", () => json({}, 503)],
@@ -293,7 +293,7 @@ describe("live orders (fake Upstox)", () => {
       return json({}, 500);
     });
     await expect(placeOrder(user, live(), uniqueKey(), IP)).rejects.toMatchObject({ code: "BROKER_ACCOUNT_UNAVAILABLE" });
-    expect(await prisma.order.count({ where: { userId: user.id } })).toBe(0);
+    expect(await (await orm.Order.where({ userId: user.id }).aggregate((a) => ({ n: a.count() }))).n).toBe(0);
   });
 
   it("sends our order id as the tag and the instrument key from the Upstox file", async () => {

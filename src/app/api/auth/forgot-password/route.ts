@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { prisma } from "@/lib/prisma";
+import { orm } from "@/lib/prisma";
 import { forgotPasswordSchema } from "@/lib/validation";
 import { getEnv } from "@/lib/env";
 import { backfillSupabaseAccount, createEmailProof } from "@/lib/auth/session";
@@ -15,7 +15,7 @@ const POST = handler(async (req: NextRequest) => {
   const { email } = await parseBody(req, forgotPasswordSchema);
   const env = getEnv();
 
-  const user = await prisma.user.findUnique({ where: { email } });
+  const user = await orm.User.where({ email }).first();
   // Uniform response: never reveal whether the account exists.
   if (user && !user.deletedAt) {
     await backfillSupabaseAccount(user);

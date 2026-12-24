@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { prisma } from "@/lib/prisma";
+import { notFound, orm } from "@/lib/prisma";
 import { z } from "zod";
 import { audit } from "@/lib/audit";
 import { assertCsrf, handler, jsonOk, parseBody, requireUser } from "@/lib/http";
@@ -13,7 +13,7 @@ const POST = handler(async (req: NextRequest) => {
   await assertCsrf(req);
   const user = await requireUser();
   const { enabled } = await parseBody(req, schema);
-  await prisma.user.update({ where: { id: user.id }, data: { killSwitch: enabled } });
+  await ((await orm.User.where({ id: user.id }).updateFirst({ killSwitch: enabled })) ?? notFound("User"));
   await audit({
     userId: user.id,
     category: "RISK",

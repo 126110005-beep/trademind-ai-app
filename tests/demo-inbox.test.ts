@@ -8,7 +8,7 @@ vi.mock("@/lib/auth/session", () => ({
   getSessionUser,
 }));
 
-import { prisma } from "@/lib/prisma";
+import { orm } from "@/lib/prisma";
 import { GET } from "@/app/api/demo-inbox/route";
 
 function request(email: string) {
@@ -26,7 +26,7 @@ describe("demo inbox endpoint", () => {
 
   it("requires a session before querying for token metadata", async () => {
     getSessionUser.mockResolvedValue(null);
-    const findMany = vi.spyOn(prisma.verificationToken, "findMany");
+    const findMany = vi.spyOn(orm.VerificationToken, "where");
 
     const response = await GET(request("owner@example.com"), {
       params: Promise.resolve({}),
@@ -45,7 +45,7 @@ describe("demo inbox endpoint", () => {
       riskAcknowledgedAt: null,
       killSwitch: false,
     });
-    const findMany = vi.spyOn(prisma.verificationToken, "findMany");
+    const findMany = vi.spyOn(orm.VerificationToken, "where");
 
     const response = await GET(request("other@example.com"), {
       params: Promise.resolve({}),

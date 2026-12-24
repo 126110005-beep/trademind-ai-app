@@ -1,36 +1,33 @@
-import { PrismaClient } from "@prisma/client";
+import { db } from "@/prisma/db";
 
-/**
- * Supabase's transaction pooler (port 6543) does not support prepared
- * statements. Prisma must run with pgbouncer=true there, otherwise queries
- * fail under load with "prepared statement already exists". The hosted
- * DATABASE_URL may not carry the flag, so add it here.
- */
-function resolveDatasourceUrl(): string | undefined {
-  const raw = process.env.DATABASE_URL;
-  if (!raw) return undefined;
-  try {
-    const url = new URL(raw);
-    if (url.protocol !== "postgres:" && url.protocol !== "postgresql:") return undefined;
-    const isSupabaseTransactionPooler =
-      url.hostname.endsWith(".pooler.supabase.com") && url.port === "6543";
-    if (!isSupabaseTransactionPooler) return undefined;
-    if (!url.searchParams.has("pgbouncer")) url.searchParams.set("pgbouncer", "true");
-    if (!url.searchParams.has("connection_limit")) url.searchParams.set("connection_limit", "1");
-    return url.toString();
-  } catch {
-    return undefined;
-  }
+/** Model accessors for the public schema, e.g. `orm.User.where({ id }).first()`. */
+export const orm = db.orm.public;
+
+export { db };
+
+/** True for a unique-constraint violation from the database (SQLSTATE 23505). */
+export function isUniqueViolation(e: unknown): boolean {
+  const x = e as { code?: unknown; sqlState?: unknown; cause?: { code?: unknown }; message?: unknown } | null;
+  return (
+    x?.code === "23505" ||
+    x?.sqlState === "23505" ||
+    x?.cause?.code === "23505" ||
+    /duplicate key value violates unique constraint/.test(String(x?.message ?? ""))
+  );
 }
 
-const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
-const datasourceUrl = resolveDatasourceUrl();
+/**
+ * Prisma's update/delete threw when no row matched. The orm lane returns null
+ * instead, so callers that relied on the throw use `?? notFound("Model")`.
+ */
+export function notFound(model: string): never {
+  throw new Error(`${model} row not found`);
+}
 
-export const prisma =
-  globalForPrisma.prisma ??
-  new PrismaClient({
-    ...(datasourceUrl ? { datasourceUrl } : {}),
-    log: process.env.NODE_ENV === "development" ? ["warn", "error"] : ["error"],
-  });
+/** The public-schema accessor type, for helpers that take a transaction's accessor. */
+export type Orm = typeof orm;
 
-if (process.env.NODE_ENV !== "production") globalForPrisma.prisma = prisma;
+/** Runs a trivial query. Throws when the database is unreachable. */
+export async function pingDatabase(): Promise<void> {
+  await orm.User.where({ id: "" }).first();
+}

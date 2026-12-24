@@ -12,7 +12,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input, Label } from "@/components/ui/input";
 import { EmptyState, ErrorState, Skeleton } from "@/components/ui/states";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import type { AlertKind, AlertStatus } from "@prisma/client";
+import type { AlertKind, AlertStatus } from "@/lib/db-types";
 
 interface AlertsResp {
   alerts: { id: string; symbol: string; kind: AlertKind; threshold: number; status: AlertStatus; triggeredAt: string | null; triggeredValue: number | null; lastCheckedAt: string | null }[];

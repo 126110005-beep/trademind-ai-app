@@ -1,12 +1,10 @@
 FROM node:22-alpine AS base
-# Prisma's engines need OpenSSL, which the Alpine image does not include.
+# Prisma's runtime needs OpenSSL, which the Alpine image does not include.
 RUN apk add --no-cache openssl
 WORKDIR /app
 
 FROM base AS deps
 COPY package.json package-lock.json ./
-# `npm ci` runs `prisma generate`, which needs the schema.
-COPY prisma ./prisma
 RUN npm ci
 
 FROM base AS builder
@@ -29,6 +27,8 @@ COPY --from=builder /app/public ./public
 COPY --from=builder /app/next.config.ts ./next.config.ts
 COPY --from=builder /app/scripts ./scripts
 COPY --from=builder /app/tsconfig.json ./tsconfig.json
+# `prisma db init` (run by docker-compose) reads this config and the contract in src/prisma.
+COPY --from=builder /app/prisma.config.ts ./prisma.config.ts
 # prisma/seed.ts imports from here.
 COPY --from=builder /app/src ./src
 RUN mkdir -p /app/db

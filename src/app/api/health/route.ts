@@ -1,6 +1,6 @@
 import { checkEnv, getEnv } from "@/lib/env";
 import { getMarketStatus } from "@/lib/market/data";
-import { prisma } from "@/lib/prisma";
+import { pingDatabase } from "@/lib/prisma";
 import { handler, jsonOk } from "@/lib/http";
 
 export const runtime = "nodejs";
@@ -11,7 +11,7 @@ const GET = handler(async () => {
   const config = env.ok ? getEnv() : null;
   let db = "ok";
   try {
-    await prisma.$queryRaw`SELECT 1`;
+    await pingDatabase();
   } catch {
     db = "error";
   }

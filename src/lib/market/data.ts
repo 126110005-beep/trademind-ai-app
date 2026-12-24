@@ -1,4 +1,5 @@
-import { prisma } from "@/lib/prisma";
+import { db, orm } from "@/lib/prisma";
+import { and, or } from "@prisma/orm-postgres/orm-client";
 import { getEnv } from "@/lib/env";
 import { istShifted } from "@/lib/ist";
 import { logger } from "@/lib/log";
@@ -83,10 +84,7 @@ const SYNC_RETRY_MS = 5 * 60 * 1000; // do not hammer Yahoo if data is missing
  * Replaces old DEMO_SIMULATED rows on first use.
  */
 export async function ensureRealCandles(symbol: string, force = false): Promise<void> {
-  const latest = await prisma.candle.findFirst({
-    where: { symbol },
-    orderBy: { ts: "desc" },
-  });
+  const latest = await orm.Candle.where({ symbol }).orderBy((m) => m.ts.desc()).first();
   const latestDate = latest?.ts.toISOString().slice(0, 10);
   const isReal = latest?.source === YAHOO_SOURCE;
   const fresh = isReal && !!latestDate && latestDate >= lastExpectedTradingDate();
@@ -107,16 +105,15 @@ export async function ensureRealCandles(symbol: string, force = false): Promise<
       volume: c.volume,
       source: YAHOO_SOURCE,
     }));
-    const inserts = [];
-    for (let i = 0; i < rows.length; i += 500) {
-      inserts.push(prisma.candle.createMany({ data: rows.slice(i, i + 500) }));
-    }
     // One transaction: if an insert fails, the old candles must still be there.
-    await prisma.$transaction([
-      prisma.candle.deleteMany({ where: { symbol } }),
-      ...inserts,
-      prisma.instrument.updateMany({ where: { symbol }, data: { dataSource: YAHOO_SOURCE } }),
-    ]);
+    await db.transaction(async (tx) => {
+      const o = tx.orm.public;
+      await o.Candle.where({ symbol }).deleteAll();
+      for (let i = 0; i < rows.length; i += 500) {
+        await o.Candle.createAll(rows.slice(i, i + 500));
+      }
+      await o.Instrument.where({ symbol }).updateAll({ dataSource: YAHOO_SOURCE });
+    });
   } catch (e) {
     logger.error("candle_refresh_failed", { symbol, err: String(e) });
     // Keep existing rows when a refresh fails; only fail when nothing is stored.
@@ -131,18 +128,17 @@ export async function getCandles(
   if (isYahooDataSource()) {
     await ensureRealCandles(symbol);
   }
-  const rows = await prisma.candle.findMany({
-    where: {
-      symbol,
-      ...(opts.from || opts.to
-        ? { ts: { ...(opts.from ? { gte: opts.from } : {}), ...(opts.to ? { lte: opts.to } : {}) } }
-        : {}),
-    },
-    // Fetch newest-first so `take` returns the most RECENT bars, then reverse
-    // to chronological order below.
-    orderBy: { ts: "desc" },
-    ...(opts.limit ? { take: opts.limit } : {}),
-  });
+  // Fetch newest-first so `limit` returns the most RECENT bars, then reverse
+  // to chronological order below.
+  let query = orm.Candle.where((m) =>
+    and(
+      m.symbol.eq(symbol),
+      ...(opts.from ? [m.ts.gte(opts.from)] : []),
+      ...(opts.to ? [m.ts.lte(opts.to)] : [])
+    )
+  ).orderBy((m) => m.ts.desc());
+  if (opts.limit) query = query.limit(opts.limit);
+  const rows = await query.all();
   rows.reverse();
   const candles: Candle[] = rows.map((r) => ({
     ts: r.ts.toISOString().slice(0, 10),
@@ -182,7 +178,7 @@ export function countMissingTradingDays(candles: Candle[]): number {
 }
 
 export async function getInstrument(symbol: string): Promise<InstrumentInfo | null> {
-  const row = await prisma.instrument.findUnique({ where: { symbol } });
+  const row = await orm.Instrument.where({ symbol }).first();
   if (!row) return null;
   return {
     symbol: row.symbol,
@@ -197,18 +193,16 @@ export async function getInstrument(symbol: string): Promise<InstrumentInfo | nu
 }
 
 export async function getInstruments(search?: string, limit = 100): Promise<InstrumentInfo[]> {
-  const rows = await prisma.instrument.findMany({
-    where: search
-      ? {
-          OR: [
-            { symbol: { contains: search.toUpperCase() } },
-            { name: { contains: search } },
-          ],
-        }
-      : undefined,
-    orderBy: { symbol: "asc" },
-    take: limit,
-  });
+  // Escape LIKE wildcards so the search text matches literally, as `contains` did.
+  const pattern = (text: string) => `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+  const rows = await orm.Instrument.where((m) =>
+    search
+      ? or(m.symbol.like(pattern(search.toUpperCase())), m.name.like(pattern(search)))
+      : m.symbol.isNotNull()
+  )
+    .orderBy((m) => m.symbol.asc())
+    .limit(limit)
+    .all();
   return rows.map((r) => ({
     symbol: r.symbol,
     name: r.name,
@@ -222,11 +216,7 @@ export async function getInstruments(search?: string, limit = 100): Promise<Inst
 }
 
 async function lastCandleQuote(symbol: string): Promise<Quote | null> {
-  const rows = await prisma.candle.findMany({
-    where: { symbol },
-    orderBy: { ts: "desc" },
-    take: 2,
-  });
+  const rows = await orm.Candle.where({ symbol }).orderBy((m) => m.ts.desc()).limit(2).all();
   if (rows.length === 0) return null;
   const last = rows[0];
   const prev = rows[1]?.close ?? last.close;
@@ -262,10 +252,7 @@ export async function getQuotes(symbols: string[]): Promise<Quote[]> {
   const out: Quote[] = [];
   for (const symbol of symbols) {
     const inst = demoInstrumentBySymbol(symbol);
-    const last = await prisma.candle.findFirst({
-      where: { symbol },
-      orderBy: { ts: "desc" },
-    });
+    const last = await orm.Candle.where({ symbol }).orderBy((m) => m.ts.desc()).first();
     if (!inst || !last) continue;
     const { demoQuote } = await import("./demo-data");
     out.push(demoQuote(inst, last.close));

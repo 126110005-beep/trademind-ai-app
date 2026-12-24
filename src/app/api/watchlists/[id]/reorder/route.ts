@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { prisma } from "@/lib/prisma";
+import { db, orm } from "@/lib/prisma";
 import { reorderSchema } from "@/lib/validation";
 import { ApiError, assertCsrf, handler, jsonOk, parseBody, requireUser } from "@/lib/http";
 
@@ -10,17 +10,15 @@ const POST = handler(async (req: NextRequest, ctx: { params: Promise<Record<stri
   await assertCsrf(req);
   const user = await requireUser();
   const { id } = await ctx.params;
-  const list = await prisma.watchlist.findUnique({ where: { id } });
+  const list = await orm.Watchlist.where({ id }).first();
   if (!list || list.userId !== user.id) throw new ApiError(404, "NOT_FOUND", "Watchlist not found");
   const { order } = await parseBody(req, reorderSchema);
-  await prisma.$transaction(
-    order.map((itemId, idx) =>
-      prisma.watchlistItem.updateMany({
-        where: { id: itemId, watchlistId: id },
-        data: { position: idx },
-      })
-    )
-  );
+  await db.transaction(async (tx) => {
+    const o = tx.orm.public;
+    for (const [idx, itemId] of order.entries()) {
+      await o.WatchlistItem.where({ id: itemId, watchlistId: id }).updateAll({ position: idx });
+    }
+  });
   return jsonOk({ ok: true });
 });
 

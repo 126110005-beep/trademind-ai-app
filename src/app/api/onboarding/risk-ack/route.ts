@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { prisma } from "@/lib/prisma";
+import { notFound, orm } from "@/lib/prisma";
 import { getSessionUser } from "@/lib/auth/session";
 import { riskAckSchema } from "@/lib/validation";
 import { audit } from "@/lib/audit";
@@ -15,10 +15,7 @@ const POST = handler(async (req: NextRequest) => {
   const user = await getSessionUser();
   if (!user) throw new ApiError(401, "UNAUTHENTICATED", "Please sign in");
   await parseBody(req, riskAckSchema);
-  await prisma.user.update({
-    where: { id: user.id },
-    data: { riskAcknowledgedAt: new Date(), riskVersion: RISK_VERSION },
-  });
+  await ((await orm.User.where({ id: user.id }).updateFirst({ riskAcknowledgedAt: new Date(), riskVersion: RISK_VERSION })) ?? notFound("User"));
   await ensureUserDefaults(user.id);
   await audit({ userId: user.id, category: "ACCOUNT", action: "ACCOUNT.RISK_ACKNOWLEDGED", detail: { version: RISK_VERSION } });
   return jsonOk({ ok: true, riskVersion: RISK_VERSION });

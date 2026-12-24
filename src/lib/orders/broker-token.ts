@@ -1,4 +1,4 @@
-import { prisma } from "@/lib/prisma";
+import { orm } from "@/lib/prisma";
 import { sealToken } from "@/lib/crypto";
 import { logger } from "@/lib/log";
 
@@ -12,9 +12,7 @@ export async function persistUpstoxToken(
   expiresInDays: number
 ): Promise<void> {
   const sealed = sealToken(accessToken);
-  await prisma.brokerConnection.upsert({
-    where: { userId },
-    create: {
+  await orm.BrokerConnection.upsert({ create: {
       userId,
       broker: "UPSTOX",
       status: "CONNECTED",
@@ -24,15 +22,13 @@ export async function persistUpstoxToken(
       expiresAt: new Date(Date.now() + expiresInDays * 86400000),
       scopes: "read_data,place_order",
       lastConnectedAt: new Date(),
-    },
-    update: {
+    }, update: {
       status: "CONNECTED",
       tokenCipher: sealed.cipher,
       tokenIv: sealed.iv,
       tokenTag: sealed.tag,
       expiresAt: new Date(Date.now() + expiresInDays * 86400000),
       lastConnectedAt: new Date(),
-    },
-  });
+    }, conflictOn: ["userId"] });
   logger.info("broker_token_stored", { userId, encrypted: true });
 }

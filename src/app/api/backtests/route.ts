@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { prisma } from "@/lib/prisma";
+import { orm } from "@/lib/prisma";
 import { runBacktest } from "@/lib/engine/backtest";
 import { getStrategy } from "@/lib/engine/strategies";
 import { getCandles } from "@/lib/market/data";
@@ -77,8 +77,7 @@ const POST = handler(async (req: NextRequest) => {
     return jsonOk({ error: { code: "BACKTEST_FAILED", message: (e as Error).message } }, { status: 422 });
   }
 
-  const run = await prisma.backtestRun.create({
-    data: {
+  const run = await orm.BacktestRun.create({
       userId: user.id,
       label: result.label,
       strategyId: body.strategyId,
@@ -86,8 +85,7 @@ const POST = handler(async (req: NextRequest) => {
       status: "COMPLETED",
       resultsJson: JSON.stringify(result),
       warningsJson: JSON.stringify(result.warnings),
-    },
-  });
+    });
   await audit({
     userId: user.id,
     category: "BACKTEST",

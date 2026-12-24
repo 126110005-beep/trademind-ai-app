@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { prisma } from "@/lib/prisma";
+import { orm } from "@/lib/prisma";
 import { savedStrategySchema } from "@/lib/validation";
 import { getStrategy } from "@/lib/engine/strategies";
 import { serializeSavedStrategy } from "@/lib/strategies/auto";
@@ -13,11 +13,7 @@ const MAX_SAVED = 50;
 
 const GET = handler(async () => {
   const user = await requireUser();
-  const rows = await prisma.savedStrategy.findMany({
-    where: { userId: user.id },
-    orderBy: { createdAt: "desc" },
-    take: 100,
-  });
+  const rows = await orm.SavedStrategy.where({ userId: user.id }).orderBy((m) => m.createdAt.desc()).limit(100).all();
   return jsonOk({ strategies: rows.map(serializeSavedStrategy) });
 });
 
@@ -29,13 +25,12 @@ const POST = handler(async (req: NextRequest) => {
   if (body.strategyId !== "custom" && !getStrategy(body.strategyId)) {
     throw new ApiError(400, "UNKNOWN_STRATEGY", `Unknown strategy ${body.strategyId}`);
   }
-  const count = await prisma.savedStrategy.count({ where: { userId: user.id } });
+  const count = await (await orm.SavedStrategy.where({ userId: user.id }).aggregate((a) => ({ n: a.count() }))).n;
   if (count >= MAX_SAVED) {
     throw new ApiError(422, "SAVED_LIMIT", `You can keep up to ${MAX_SAVED} saved strategies. Delete one first.`);
   }
 
-  const saved = await prisma.savedStrategy.create({
-    data: {
+  const saved = await orm.SavedStrategy.create({
       userId: user.id,
       name: body.name,
       strategyId: body.strategyId,
@@ -43,8 +38,7 @@ const POST = handler(async (req: NextRequest) => {
       paramsJson: JSON.stringify({ params: body.params }),
       rulesJson: body.strategyId === "custom" && body.customRules ? JSON.stringify(body.customRules) : "",
       autoPaper: body.autoPaper,
-    },
-  });
+    });
   await audit({
     userId: user.id,
     category: "STRATEGY",

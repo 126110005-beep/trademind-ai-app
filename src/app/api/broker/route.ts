@@ -1,4 +1,4 @@
-import { prisma } from "@/lib/prisma";
+import { orm } from "@/lib/prisma";
 import { isDemoMode, getEnv } from "@/lib/env";
 import { handler, jsonOk, requireUser } from "@/lib/http";
 
@@ -7,7 +7,7 @@ export const dynamic = "force-dynamic";
 
 const GET = handler(async () => {
   const user = await requireUser();
-  const conn = await prisma.brokerConnection.findUnique({ where: { userId: user.id } });
+  const conn = await orm.BrokerConnection.where({ userId: user.id }).first();
   const env = getEnv();
   const configured = !!(env.UPSTOX_CLIENT_ID && env.UPSTOX_CLIENT_SECRET);
   return jsonOk({

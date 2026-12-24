@@ -1,16 +1,15 @@
+// use prisma-8
+capabilities {
+  +postgres17
+  +postgresDriver
+}
+
 // TradeMind AI - data model
 // Demo mode runs on SQLite. For Supabase Postgres, switch the provider to
 // "postgresql" and point DATABASE_URL at your Supabase connection string
 // (see DEPLOY.md). The schema is identical on both engines.
 
-generator client {
-  provider = "prisma-client-js"
-}
 
-datasource db {
-  provider = "sqlite"
-  url      = env("DATABASE_URL")
-}
 
 enum OrderStatus {
   PENDING_SUBMIT
@@ -73,7 +72,7 @@ enum BrokerStatus {
 }
 
 model User {
-  id                  String    @id @default(cuid())
+  id                  String    @id @onCreate(cuid(2))
   email               String    @unique
   passwordHash        String    @default("") // passwords are managed by Supabase Auth
   name                String    @default("")
@@ -85,7 +84,7 @@ model User {
   emailAlertsEnabled  Boolean   @default(true) // email alerts when SMTP is configured
   webhookToken        String?   @unique // SHA-256 hash of the per-user TradingView webhook secret
   createdAt           DateTime  @default(now())
-  updatedAt           DateTime  @updatedAt
+  updatedAt           DateTime  @onCreate(now()) @onUpdate(now())
   deletedAt           DateTime?
 
   watchlists         Watchlist[]
@@ -105,7 +104,7 @@ model User {
 }
 
 model Session {
-  id          String   @id @default(cuid())
+  id          String   @id @onCreate(cuid(2))
   userId      String
   tokenHash   String   @unique
   expiresAt   DateTime
@@ -117,7 +116,7 @@ model Session {
 }
 
 model VerificationToken {
-  id        String       @id @default(cuid())
+  id        String       @id @onCreate(cuid(2))
   userId    String
   tokenHash String       @unique
   purpose   TokenPurpose
@@ -153,7 +152,7 @@ model Candle {
 }
 
 model Watchlist {
-  id        String   @id @default(cuid())
+  id        String   @id @onCreate(cuid(2))
   userId    String
   name      String
   position  Int      @default(0)
@@ -164,7 +163,7 @@ model Watchlist {
 }
 
 model WatchlistItem {
-  id          String @id @default(cuid())
+  id          String @id @onCreate(cuid(2))
   watchlistId String
   symbol      String
   position    Int    @default(0)
@@ -174,7 +173,7 @@ model WatchlistItem {
 }
 
 model BacktestRun {
-  id          String   @id @default(cuid())
+  id          String   @id @onCreate(cuid(2))
   userId      String
   label       String
   strategyId  String
@@ -191,7 +190,7 @@ model BacktestRun {
 }
 
 model SavedStrategy {
-  id           String    @id @default(cuid())
+  id           String    @id @onCreate(cuid(2))
   userId       String
   name         String
   strategyId   String
@@ -210,7 +209,7 @@ model SavedStrategy {
 // Durable order state machine. Transitions are enforced in code
 // (src/lib/orders/state-machine.ts) and every transition is audit-logged.
 model Order {
-  id              String      @id @default(cuid())
+  id              String      @id @onCreate(cuid(2))
   userId          String
   idempotencyKey  String      @unique
   mode            OrderMode
@@ -229,7 +228,7 @@ model Order {
   brokerMessage   String? // broker response text (never contains secrets)
   riskChecksJson  String      @default("{}")
   createdAt       DateTime    @default(now())
-  updatedAt       DateTime    @updatedAt
+  updatedAt       DateTime    @onCreate(now()) @onUpdate(now())
   submittedAt     DateTime?
   finalAt         DateTime?
   user            User        @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -239,7 +238,7 @@ model Order {
 }
 
 model Fill {
-  id        String   @id @default(cuid())
+  id        String   @id @onCreate(cuid(2))
   orderId   String
   userId    String
   quantity  Int
@@ -254,7 +253,7 @@ model Fill {
 }
 
 model Position {
-  id           String   @id @default(cuid())
+  id           String   @id @onCreate(cuid(2))
   userId       String
   symbol       String
   product      ProductType
@@ -262,7 +261,7 @@ model Position {
   avgPrice     Float
   realizedPnl  Float    @default(0)
   openedAt     DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  updatedAt    DateTime @onCreate(now()) @onUpdate(now())
   user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   @@unique([userId, symbol, product])
   @@index([userId])
@@ -279,7 +278,7 @@ model PortfolioAccount {
 // Append-only audit trail. The application never exposes update or delete
 // endpoints for this table and every state-changing action writes a row.
 model AuditLog {
-  id        String   @id @default(cuid())
+  id        String   @id @onCreate(cuid(2))
   userId    String?
   category  String // AUTH | WATCHLIST | STRATEGY | BACKTEST | ORDER | RISK | BROKER | ACCOUNT | ALERT
   action    String // e.g. ORDER.PLACE, RISK.LIMIT_TRIGGERED
@@ -293,7 +292,7 @@ model AuditLog {
 }
 
 model Alert {
-  id            String      @id @default(cuid())
+  id            String      @id @onCreate(cuid(2))
   userId        String
   symbol        String
   kind          AlertKind
@@ -308,7 +307,7 @@ model Alert {
 }
 
 model Notification {
-  id        String   @id @default(cuid())
+  id        String   @id @onCreate(cuid(2))
   userId    String
   title     String
   body      String
@@ -331,7 +330,7 @@ model RiskSetting {
 // tokenCipher/tokenIv/tokenTag store the ciphertext parts; plaintext never
 // touches the database and never appears in logs.
 model BrokerConnection {
-  id              String       @id @default(cuid())
+  id              String       @id @onCreate(cuid(2))
   userId          String       @unique
   broker          String       @default("UPSTOX")
   status          BrokerStatus @default(NOT_CONNECTED)
@@ -343,12 +342,12 @@ model BrokerConnection {
   lastConnectedAt DateTime?
   lastReconciledAt DateTime?
   createdAt       DateTime     @default(now())
-  updatedAt       DateTime     @updatedAt
+  updatedAt       DateTime     @onCreate(now()) @onUpdate(now())
   user            User         @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 model DailyRateLimit {
   key       String @id // e.g. ORDER:userId:2026-12-20
   count     Int    @default(0)
-  updatedAt DateTime @updatedAt
+  updatedAt DateTime @onCreate(now()) @onUpdate(now())
 }

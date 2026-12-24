@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
-import { prisma } from "@/lib/prisma";
+import { orm } from "@/lib/prisma";
+import { and } from "@prisma/orm-postgres/orm-client";
 import { handler, jsonOk, requireUser } from "@/lib/http";
 
 export const runtime = "nodejs";
@@ -10,12 +11,18 @@ const GET = handler(async (req: NextRequest) => {
   const user = await requireUser();
   const category = req.nextUrl.searchParams.get("category");
   const cursor = req.nextUrl.searchParams.get("cursor");
-  const logs = await prisma.auditLog.findMany({
-    where: { userId: user.id, ...(category ? { category } : {}) },
-    orderBy: { createdAt: "desc" },
-    take: 100,
-    ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
-  });
+  // Cursor pagination: the next page starts strictly before the cursor row.
+  const cursorRow = cursor ? await orm.AuditLog.where({ id: cursor, userId: user.id }).first() : null;
+  const logs = await orm.AuditLog.where((m) =>
+    and(
+      m.userId.eq(user.id),
+      ...(category ? [m.category.eq(category)] : []),
+      ...(cursorRow ? [m.createdAt.lt(cursorRow.createdAt)] : [])
+    )
+  )
+    .orderBy((m) => m.createdAt.desc())
+    .limit(100)
+    .all();
   return jsonOk({
     entries: logs.map((l) => ({
       id: l.id,

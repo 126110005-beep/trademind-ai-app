@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
-import { prisma } from "@/lib/prisma";
+import { orm } from "@/lib/prisma";
+import { and, or } from "@prisma/orm-postgres/orm-client";
 import { getEnv } from "@/lib/env";
 import { donchian, rsi, sma } from "@/lib/engine/indicators";
 import { getCandles, getQuotes } from "@/lib/market/data";
@@ -10,7 +11,7 @@ import { notifyUser } from "@/lib/notify";
 import { handler, jsonOk } from "@/lib/http";
 import { logger } from "@/lib/log";
 import { safeEqual } from "@/lib/crypto";
-import type { Alert } from "@prisma/client";
+import type { Alert } from "@/lib/db-types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -113,25 +114,27 @@ const GET = handler(async (req: NextRequest) => {
   // Reconcile stuck transient orders and live resting orders for every
   // affected user (paper + live).
   const staleBefore = new Date(Date.now() - 60_000);
-  const stuckUsers = await prisma.order.findMany({
-    where: {
-      createdAt: { lt: staleBefore },
-      OR: [
-        { status: { in: ["PENDING_SUBMIT", "SUBMITTED"] } },
-        { mode: "LIVE", status: { in: ["ACCEPTED", "PARTIALLY_FILLED"] } },
-      ],
-    },
-    distinct: ["userId"],
-    select: { userId: true },
-    take: 100,
-  });
+  const stuckRows = await orm.Order.where((m) =>
+    and(
+      m.createdAt.lt(staleBefore),
+      or(
+        m.status.in(["PENDING_SUBMIT", "SUBMITTED"]),
+        and(m.mode.eq("LIVE"), m.status.in(["ACCEPTED", "PARTIALLY_FILLED"]))
+      )
+    )
+  )
+    .select("userId")
+    .limit(500)
+    .all();
+  // One entry per user, at most 100 users per tick.
+  const stuckUsers = [...new Set(stuckRows.map((r) => r.userId))].slice(0, 100).map((userId) => ({ userId }));
   let reconciled = 0;
   for (const { userId } of stuckUsers) {
     reconciled += await reconcileStuckOrders(userId).catch(() => 0);
   }
 
   // Evaluate active alerts.
-  const alerts = await prisma.alert.findMany({ where: { status: "ACTIVE" } });
+  const alerts = await orm.Alert.where({ status: "ACTIVE" }).all();
   let triggered = 0;
   const bySymbol = new Map<string, Alert[]>();
   for (const a of alerts) {
@@ -187,10 +190,7 @@ const GET = handler(async (req: NextRequest) => {
     for (const alert of group) {
       const { hit, value, message } = evaluateAlert(alert, m);
       // The user may have cancelled the alert since it was read.
-      const { count } = await prisma.alert.updateMany({
-        where: { id: alert.id, status: "ACTIVE" },
-        data: { lastCheckedAt: new Date(), ...(hit ? { status: "TRIGGERED", triggeredAt: new Date(), triggeredValue: value } : {}) },
-      });
+      const count = (await orm.Alert.where({ id: alert.id, status: "ACTIVE" }).updateAll({ lastCheckedAt: new Date(), ...(hit ? { status: "TRIGGERED", triggeredAt: new Date(), triggeredValue: value } : {}) })).length;
       if (hit && count > 0) {
         triggered++;
         await notifyUser(alert.userId, `Alert: ${alert.symbol}`, message);
