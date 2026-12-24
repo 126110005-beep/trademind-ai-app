@@ -8,7 +8,7 @@ Nothing in the build reads this directory yet.
 Conversions from `prisma/schema.prisma`:
 - `@updatedAt` → `@onCreate(now()) @onUpdate(now())`
 - `@default(cuid())` → `@onCreate(cuid(2))` (Prisma 8 requires an explicit version)
-- `// use prisma-8` header and `capabilities { +postgres18 +postgresDriver }` added by `prisma orm init`
+- `// use prisma-8` header and `capabilities { +postgresDriver }` added by `prisma orm init`. The `+postgres18` capability was removed because production Supabase runs Postgres 17.
 
-Verified: `prisma contract emit` succeeds, and `prisma db init` creates all tables on a fresh PostgreSQL database.
-Still open: `capabilities` requires PostgreSQL 18 features; check the production Supabase version before wiring.
+Verified on PostgreSQL 17.6 (matches production Supabase `trademind-ai-db`, ap-south-1): `prisma contract emit` succeeds, and `prisma db init` creates all tables and signs the database on a fresh database.
+Still open: the Prisma 8 runtime, the query layer rewrite, and the production database move (index names differ; needs backup and approval).
