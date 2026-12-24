@@ -4,6 +4,8 @@ import path from "path";
 export default defineConfig({
   test: {
     include: ["tests/**/*.test.ts"],
+    // These need a database: npm run test:db
+    exclude: ["tests/db/**"],
     environment: "node",
     // Dummy env so importing @/lib/market/data (prisma client instantiation)
     // succeeds; tests never query the database.

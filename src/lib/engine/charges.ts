@@ -25,10 +25,7 @@ export function computeCharges(
 ): ChargeBreakdown {
   const value = price * qty;
   const pct = config.brokerage.pctPerOrder / 100;
-  const brokerage =
-    value <= config.brokerage.useFlatBelowValue
-      ? Math.min(config.brokerage.flatPerOrder, value * pct)
-      : value * pct;
+  const brokerage = Math.min(config.brokerage.flatPerOrder, value * pct);
 
   const sttPct = config.product === "DELIVERY"
     ? (side === "BUY" ? config.stt.deliveryBuy : config.stt.deliverySell)

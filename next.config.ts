@@ -15,7 +15,7 @@ const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   eslint: {
-    // lint is run separately in CI / via `npm run lint`
+    // .github/workflows/ci.yml runs lint as its own step
     ignoreDuringBuilds: true,
   },
   async headers() {

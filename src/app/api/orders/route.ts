@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { orderSchema, orderStatusFilterSchema } from "@/lib/validation";
-import { placeOrder, reconcileStuckOrders } from "@/lib/orders/service";
+import { placeOrder, refreshOpenOrders } from "@/lib/orders/service";
 import { audit } from "@/lib/audit";
 import { isLiveTradingEnabled } from "@/lib/env";
 import { ApiError, assertCsrf, clientIp, enforceRateLimit, handler, jsonOk, parseBody, requireUser } from "@/lib/http";
@@ -12,7 +12,7 @@ export const maxDuration = 30;
 
 const POST = handler(async (req: NextRequest) => {
   await assertCsrf(req);
-  enforceRateLimit(req, "orders", 30, 60);
+  await enforceRateLimit(req, "orders", 30, 60);
   const user = await requireUser();
 
   const idempotencyKey = req.headers.get("idempotency-key");
@@ -76,8 +76,7 @@ const POST = handler(async (req: NextRequest) => {
 
 const GET = handler(async (req: NextRequest) => {
   const user = await requireUser();
-  // Resolve stuck transient orders before listing (best-effort).
-  await reconcileStuckOrders(user.id).catch(() => undefined);
+  await refreshOpenOrders(user.id);
   const status = req.nextUrl.searchParams.get("status");
   const statusFilter = status ? orderStatusFilterSchema.parse(status) : undefined;
   const orders = await prisma.order.findMany({

@@ -3,10 +3,11 @@ import { prisma } from "@/lib/prisma";
 import { audit } from "@/lib/audit";
 import { logger } from "@/lib/log";
 import { getCandles, getQuotes } from "@/lib/market/data";
-import { placeOrder } from "@/lib/orders/service";
+import { OrderError, placeOrder } from "@/lib/orders/service";
 import { notifyUser } from "@/lib/notify";
 import { buildCustomStrategy, type CustomRules } from "@/lib/engine/custom";
 import { defaultParams, getStrategy } from "@/lib/engine/strategies";
+import { alignBenchmarkToSymbol } from "@/lib/engine/benchmark";
 import { istDateString } from "@/lib/ist";
 import type { Candle, StrategyDef } from "@/lib/engine/types";
 import type { SessionUser } from "@/lib/auth/session";
@@ -136,9 +137,9 @@ export async function runAutoPaperStrategies(): Promise<{ evaluated: number; ord
   // Benchmark series for relative-momentum strategies (others ignore it).
   // Fetched once per run; without it momentum rotation would silently trade
   // absolute momentum while its reasons still claim "versus NIFTY 50".
-  let benchmarkCandles: Candle[] | undefined;
+  let benchmark: Candle[] = [];
   try {
-    benchmarkCandles = (await getCandles("NIFTY50", { limit: 1500 })).candles;
+    benchmark = (await getCandles("NIFTY50", { limit: 1500 })).candles;
   } catch (e) {
     logger.warn("auto_paper_benchmark_fetch_failed", { err: String(e) });
   }
@@ -158,14 +159,26 @@ export async function runAutoPaperStrategies(): Promise<{ evaluated: number; ord
       const barTs = completed[lastIdx].ts;
       if (saved.lastAutoBar === barTs) continue;
 
-      const signals = built.def.signals(completed, built.params, benchmarkCandles);
+      const signals = built.def.signals(
+        completed,
+        built.params,
+        benchmark.length ? alignBenchmarkToSymbol(completed, benchmark) : undefined
+      );
       const sig = signals.find((s) => s.index === lastIdx);
-      await prisma.savedStrategy.update({
-        where: { id: saved.id },
-        data: { lastAutoBar: barTs, lastAutoAt: new Date() },
-      });
       summary.evaluated++;
-      if (!sig) continue;
+      // Saved only once the signal has been dealt with: if this run dies before
+      // that, the next one picks the bar up again.
+      const markBarDone = () =>
+        prisma.savedStrategy.update({
+          where: { id: saved.id },
+          data: { lastAutoBar: barTs, lastAutoAt: new Date() },
+        });
+      const orderKey = `auto-${saved.id}-${barTs}-${sig?.side}`;
+      // An earlier run may have placed the order and stopped before saving.
+      if (!sig || (await prisma.order.findUnique({ where: { idempotencyKey: orderKey }, select: { id: true } }))) {
+        await markBarDone();
+        continue;
+      }
 
       const quote = (await getQuotes([saved.symbol]))[0];
       const price = quote?.lastPrice ?? completed[lastIdx].close;
@@ -177,6 +190,7 @@ export async function runAutoPaperStrategies(): Promise<{ evaluated: number; ord
           `Auto paper skipped: ${saved.symbol}`,
           `${saved.name}: ${sig.side} signal on ${barTs} was not placed — no funds, no holdings, or order size below one share.`
         );
+        await markBarDone();
         continue;
       }
 
@@ -190,8 +204,9 @@ export async function runAutoPaperStrategies(): Promise<{ evaluated: number; ord
             orderType: "MARKET",
             product: "DELIVERY",
             mode: "PAPER",
+            automated: true,
           },
-          `auto-${saved.id}-${barTs}-${sig.side}`,
+          orderKey,
           "cron"
         );
         summary.orders++;
@@ -208,7 +223,10 @@ export async function runAutoPaperStrategies(): Promise<{ evaluated: number; ord
           `${saved.name}: ${sig.reason} Order ${order.status.toLowerCase()}${order.avgFillPrice ? ` at ₹${order.avgFillPrice}` : ""} for ${qty} share(s).`
         );
       } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
+        // Only a definite refusal settles the bar. A failed quote or a dropped
+        // connection is retried by the next run.
+        if (!(e instanceof OrderError) || e.status >= 500) throw e;
+        const msg = e.message;
         summary.skipped++;
         await audit({
           userId: user.id,
@@ -223,6 +241,7 @@ export async function runAutoPaperStrategies(): Promise<{ evaluated: number; ord
           `${saved.name}: ${sig.side} signal on ${barTs} was not placed. ${msg}`
         );
       }
+      await markBarDone();
     } catch (e) {
       summary.errors++;
       logger.error("auto_paper_strategy_failed", { savedStrategyId: saved.id, err: String(e) });

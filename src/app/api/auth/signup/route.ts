@@ -18,16 +18,16 @@ import {
 export const runtime = "nodejs";
 
 const POST = handler(async (req: NextRequest) => {
-  enforceRateLimit(req, "signup", 5, 3600);
+  await enforceRateLimit(req, "signup", 5, 3600);
   await assertCsrf(req);
   const body = await parseBody(req, signupSchema);
   const env = getEnv();
 
-  // Legacy local accounts (not yet migrated) must not be claimed by a new
-  // Supabase signup: they migrate on sign-in or via password reset instead.
+  // An existing local account must not be claimed by a new Supabase signup.
+  // Its owner gets back in by signing in or with a password reset.
   const existing = await prisma.user.findUnique({ where: { email: body.email } });
-  if (existing && !existing.deletedAt && existing.passwordHash) {
-    throw new ApiError(409, "EMAIL_EXISTS", "An account with this email already exists. Try signing in.");
+  if (existing && !existing.deletedAt) {
+    throw new ApiError(409, "EMAIL_EXISTS", 'An account with this email already exists. Sign in, or use "Forgot password".');
   }
 
   const supabase = await createSupabaseServerClient();

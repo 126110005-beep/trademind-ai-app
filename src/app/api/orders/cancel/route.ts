@@ -11,7 +11,9 @@ const POST = handler(async (req: NextRequest) => {
   const user = await requireUser();
   const { orderId } = await parseBody(req, cancelOrderSchema);
   const order = await cancelOrder(user, orderId, clientIp(req));
-  return jsonOk({ ok: true, status: order.status });
+  // A live order stays open until the broker confirms the cancel, and it may
+  // have filled first, so `ok` alone must not claim "cancelled".
+  return jsonOk({ ok: order.status === "CANCELLED", status: order.status, filledQty: order.filledQty, message: order.brokerMessage });
 });
 
 export { POST };

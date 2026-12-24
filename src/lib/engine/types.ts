@@ -61,7 +61,8 @@ export interface FeeConfig {
   initialCapital: number;
   positionSizePct: number;
   slippagePct: number;
-  brokerage: { flatPerOrder: number; pctPerOrder: number; useFlatBelowValue: number };
+  /** Per order: the percentage, but never more than the flat amount. */
+  brokerage: { flatPerOrder: number; pctPerOrder: number };
   stt: { deliveryBuy: number; deliverySell: number; intradaySell: number };
   exchangeFeePct: number;
   sebiFeePerCrore: number;
@@ -79,7 +80,7 @@ export const DEFAULT_FEE_CONFIG: FeeConfig = {
   initialCapital: 1000000,
   positionSizePct: 95,
   slippagePct: 0.1,
-  brokerage: { flatPerOrder: 20, pctPerOrder: 0.03, useFlatBelowValue: 200000 },
+  brokerage: { flatPerOrder: 20, pctPerOrder: 0.03 },
   stt: { deliveryBuy: 0.1, deliverySell: 0.1, intradaySell: 0.025 },
   exchangeFeePct: 0.00297,
   sebiFeePerCrore: 10,

@@ -42,6 +42,9 @@ export interface PlaceOrderRequest {
   orderType: "MARKET" | "LIMIT";
   product: "DELIVERY" | "INTRADAY";
   limitPrice?: number;
+  /** Our order id. Live brokers store it, so an order whose submission outcome
+   *  was unknown can be found again. */
+  tag?: string;
 }
 
 export type RemoteOrderStatus =
@@ -68,20 +71,28 @@ export interface RemoteOrder {
   quantity: number;
   status: RemoteOrderStatus;
   avgFillPrice?: number;
+  /** Units filled so far (cumulative). */
   filledQty?: number;
   message?: string;
+  tag?: string;
 }
 
 export interface RemotePosition {
   symbol: string;
+  /** null for broker products this app does not place (cover, margin...). */
+  product: "DELIVERY" | "INTRADAY" | null;
   quantity: number; // signed
   avgPrice: number;
   pnl: number;
+  /** Realised P&L booked today. */
+  realizedToday: number;
 }
 
 export interface RemoteHolding {
   symbol: string;
   quantity: number;
+  /** Units already committed to sell orders. */
+  usedQuantity: number;
   avgPrice: number;
   lastPrice: number;
   pnl: number;
@@ -98,9 +109,11 @@ export interface BrokerAdapter {
   candles(symbol: string, opts?: { limit?: number; from?: Date }): Promise<Candle[]>;
   placeOrder(req: PlaceOrderRequest): Promise<PlaceOrderResult>;
   cancelOrder(brokerOrderId: string): Promise<{ ok: boolean; message: string }>;
+  /** null when the broker returns no such order; throws when it cannot be asked. */
   getOrder(brokerOrderId: string): Promise<RemoteOrder | null>;
   /** Current broker order book — the reconciler uses it to adopt live orders
-   *  whose submission outcome was unknown (no broker id returned). */
+   *  whose submission outcome was unknown (no broker id returned). Throws when
+   *  the book cannot be read: an empty list means "no orders". */
   getOrderBook(): Promise<RemoteOrder[]>;
   getPositions(): Promise<RemotePosition[]>;
   getHoldings(): Promise<RemoteHolding[]>;

@@ -2,6 +2,7 @@ import { getEnv } from "@/lib/env";
 import { logger } from "@/lib/log";
 import type { Candle } from "@/lib/engine/types";
 import { getInstruments } from "./data";
+import { symbolForUpstoxRow, upstoxInstrumentKey } from "./upstox-instruments";
 import type {
   BrokerAdapter,
   InstrumentInfo,
@@ -10,33 +11,30 @@ import type {
   Quote,
   RemoteHolding,
   RemoteOrder,
+  RemoteOrderStatus,
   RemotePosition,
 } from "./types";
 
 /**
- * UpstoxAdapter — the real broker adapter (Upstox Developer API v2).
+ * UpstoxAdapter — the real broker adapter (Upstox Developer API).
  *
- * Endpoint sources (verified against https://upstox.com/developer/api-documentation,
- * accessed 2026-12-20):
- *  - Auth dialog:   GET https://api.upstox.com/v2/login/authorization/dialog
- *  - Token:         POST https://api.upstox.com/v2/login/authorization/token
- *                   (code, client_id, client_secret, redirect_uri, grant_type=authorization_code)
- *  - Place order:   POST /v2/order/place  (quantity, product D/I, validity DAY,
- *                   price, instrument_token "NSE_EQ|ISIN", order_type MARKET/LIMIT,
- *                   transaction_type BUY/SELL)
- *  - Historical:    GET /v2/historical-candle/:instrument_key/:interval/:to_date/:from_date
- *                   (interval: 1minute, 30minute, day, week, month)
+ * Checked against https://upstox.com/developer/api-documentation on 2026-12-23.
+ * The docs mark the v2 place and cancel endpoints as deprecated, so orders use
+ * v3 on the order host; everything else is v2:
+ *  - Auth dialog:   GET    /v2/login/authorization/dialog
+ *  - Token:         POST   /v2/login/authorization/token
+ *  - Place order:   POST   /v3/order/place   (returns data.order_ids)
+ *  - Cancel:        DELETE /v3/order/cancel?order_id=...
+ *  - Book:          GET    /v2/order/retrieve-all  (current day only)
+ *  - Details:       GET    /v2/order/details?order_id=...
+ *  - Positions:     GET    /v2/portfolio/short-term-positions
+ *  - Holdings:      GET    /v2/portfolio/long-term-holdings
+ *  - Funds:         GET    /v2/user/get-funds-and-margin
+ *  - Quotes:        GET    /v2/market-quote/quotes?instrument_key=...
+ *  - Historical:    GET    /v2/historical-candle/:instrument_key/:interval/:to_date/:from_date
  *
- * The following follow the same v2 conventions and MUST be re-verified
- * against current docs before enabling LIVE trading (tracked in
- * docs/ASSUMPTIONS.md):
- *  - Cancel:  DELETE /v2/order/cancel?order_id=...
- *  - Book:    GET    /v2/order/retrieve-all
- *  - Details: GET    /v2/order/details?order_id=...
- *  - Positions: GET  /v2/portfolio/short-term-positions
- *  - Holdings: GET   /v2/portfolio/long-term-holdings
- *  - Funds:   GET    /v2/user/get-funds-and-margin
- *  - Quotes:  GET    /v2/market-quote/quotes?instrument_key=...
+ * None of this has run against a real Upstox account yet. Do that before
+ * enabling LIVE trading (see docs/ASSUMPTIONS.md).
  *
  * HARD RULES ENFORCED HERE:
  *  - Access tokens arrive via the official OAuth login flow only; they are
@@ -47,9 +45,14 @@ import type {
  *    reconnect flow (broker page) and all calls fail honestly on 401.
  *  - Orders are only placed when the caller (orders service) has already
  *    validated: live-trading enabled + user confirmed + risk limits ok.
+ *  - REJECTED means the broker definitely did not take the order. Anything
+ *    less certain is PENDING, and the orders service reconciles it.
  */
 
 const BASE = "https://api.upstox.com/v2";
+const ORDER_BASE = "https://api-hft.upstox.com/v3";
+const READ_TIMEOUT_MS = 10_000;
+const ORDER_TIMEOUT_MS = 15_000;
 
 export function upstoxAuthorizeUrl(state: string): string | null {
   const env = getEnv();
@@ -81,6 +84,7 @@ export async function exchangeUpstoxToken(code: string): Promise<{
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
     body: body.toString(),
+    signal: AbortSignal.timeout(READ_TIMEOUT_MS),
   });
   if (!res.ok) {
     logger.error("upstox_token_exchange_failed", { status: res.status });
@@ -91,22 +95,60 @@ export async function exchangeUpstoxToken(code: string): Promise<{
   return { accessToken: data.access_token, expiresInDays: data.expires_in ? data.expires_in / 86400 : 1 };
 }
 
-/** "RELIANCE" → instrument token via our instrument map (NSE_EQ|ISIN). */
-async function instrumentToken(symbol: string): Promise<string | null> {
-  // Demo DB keeps a mapping column for real adapters; when using Upstox the
-  // instrument master CSV from Upstox should be imported (see DEPLOY.md).
-  const row = await prismaInstrumentToken(symbol);
-  return row;
+/** Upstox order states: https://upstox.com/developer/api-documentation/appendix/order-status/ */
+export function mapUpstoxStatus(raw: string): RemoteOrderStatus {
+  switch (raw.trim().toLowerCase()) {
+    case "complete":
+      return "COMPLETE";
+    case "cancelled":
+    case "cancelled after market order":
+      return "CANCELLED";
+    case "rejected":
+      return "REJECTED";
+    case "open":
+      return "OPEN";
+    default:
+      // Every other documented state is still active, including "not cancelled"
+      // and "cancel pending": the order can still fill.
+      return "PENDING";
+  }
 }
 
-// Indirection so this module does not import prisma at module top level in
-// environments where only the adapter interface is consumed.
-let prismaInstrumentTokenFn: (symbol: string) => Promise<string | null> = async () => null;
-export function setUpstoxInstrumentTokenResolver(fn: (symbol: string) => Promise<string | null>) {
-  prismaInstrumentTokenFn = fn;
+interface UpstoxOrderRow {
+  order_id?: string;
+  instrument_token?: string;
+  trading_symbol?: string;
+  tradingsymbol?: string;
+  transaction_type?: string;
+  quantity?: number;
+  status?: string;
+  average_price?: number;
+  filled_quantity?: number;
+  status_message?: string;
+  tag?: string | null;
 }
-async function prismaInstrumentToken(symbol: string): Promise<string | null> {
-  return prismaInstrumentTokenFn(symbol);
+
+async function toRemoteOrder(row: UpstoxOrderRow): Promise<RemoteOrder> {
+  return {
+    brokerOrderId: String(row.order_id ?? ""),
+    // Informational only: orders are matched by broker id or tag.
+    symbol: await symbolForUpstoxRow(row).catch(() => String(row.trading_symbol ?? "")),
+    side: row.transaction_type === "SELL" ? "SELL" : "BUY",
+    quantity: Number(row.quantity ?? 0),
+    status: mapUpstoxStatus(String(row.status ?? "")),
+    avgFillPrice: Number(row.average_price ?? 0) || undefined,
+    filledQty: Number(row.filled_quantity ?? 0) || undefined,
+    message: row.status_message || undefined,
+    tag: row.tag || undefined,
+  };
+}
+
+/** Upstox error bodies: { status: "error", errors: [{ errorCode, message }] }. */
+function upstoxErrorText(body: unknown): string {
+  const first = (body as { errors?: { message?: unknown; errorCode?: unknown }[] } | null)?.errors?.[0];
+  const message = typeof first?.message === "string" ? first.message.slice(0, 200) : "";
+  const code = typeof first?.errorCode === "string" ? first.errorCode : "";
+  return [message, code && `(${code})`].filter(Boolean).join(" ");
 }
 
 export class UpstoxAdapter implements BrokerAdapter {
@@ -129,7 +171,7 @@ export class UpstoxAdapter implements BrokerAdapter {
   private async get<T>(path: string): Promise<T> {
     const headers = await this.authHeaders();
     if (!headers) throw new UpstoxError("NO_TOKEN", "Not connected to Upstox");
-    const res = await fetch(`${BASE}${path}`, { headers });
+    const res = await fetch(`${BASE}${path}`, { headers, signal: AbortSignal.timeout(READ_TIMEOUT_MS) });
     if (res.status === 401) throw new UpstoxError("TOKEN_EXPIRED", "Upstox session expired — reconnect required");
     if (!res.ok) {
       const text = await res.text().catch(() => "");
@@ -139,32 +181,33 @@ export class UpstoxAdapter implements BrokerAdapter {
   }
 
   async instruments(): Promise<InstrumentInfo[]> {
-    // The full instrument master is a large CSV; serve the DB copy.
+    // The full instrument master is a large file; serve the DB copy.
     return getInstruments(undefined, 200);
   }
 
   async quote(symbols: string[]): Promise<Quote[]> {
-    // Resolve instrument keys, then batch market-quote call.
-    const keys: string[] = [];
+    const symbolByKey = new Map<string, string>();
     for (const s of symbols) {
-      const k = await instrumentToken(s);
-      if (k) keys.push(k);
+      const k = await upstoxInstrumentKey(s);
+      if (k) symbolByKey.set(k, s);
     }
-    if (keys.length === 0) return [];
-    const data = await this.get<{ data: Record<string, unknown> }>(
-      `/market-quote/quotes?instrument_key=${encodeURIComponent(keys.join(","))}`
+    if (symbolByKey.size === 0) return [];
+    const data = await this.get<{ data?: Record<string, unknown> }>(
+      `/market-quote/quotes?instrument_key=${encodeURIComponent([...symbolByKey.keys()].join(","))}`
     );
     const out: Quote[] = [];
-    for (const [key, v] of Object.entries(data.data ?? {})) {
+    // Response keys look like "NSE_EQ:RELIANCE"; the instrument key is inside.
+    for (const v of Object.values(data.data ?? {})) {
       const item = v as {
+        instrument_token?: string;
         last_price?: number;
         net_change?: number;
         ohlc?: { open?: number; high?: number; low?: number };
         volume?: number;
-        market_status?: string;
       };
-      const symbol = key.split("|")[0]?.replace("NSE_EQ:", "") ?? key;
+      const symbol = item.instrument_token ? symbolByKey.get(item.instrument_token) : undefined;
       const lastPrice = item.last_price ?? 0;
+      if (!symbol || !(lastPrice > 0)) continue;
       const change = item.net_change ?? 0;
       const prevClose = lastPrice - change;
       out.push({
@@ -177,14 +220,14 @@ export class UpstoxAdapter implements BrokerAdapter {
         dayOpen: item.ohlc?.open ?? 0,
         volume: item.volume ?? 0,
         ts: new Date().toISOString(),
-        source: item.market_status === "open" ? "UPSTOX_LIVE" : "UPSTOX_DELAYED",
+        source: "UPSTOX_LIVE",
       });
     }
     return out;
   }
 
   async candles(symbol: string, opts?: { limit?: number; from?: Date }): Promise<Candle[]> {
-    const token = await instrumentToken(symbol);
+    const token = await upstoxInstrumentKey(symbol);
     if (!token) throw new UpstoxError("NO_INSTRUMENT", `No instrument token for ${symbol}`);
     const to = new Date();
     const defaultFrom = new Date(to.getTime() - 400 * 86400000);
@@ -210,163 +253,144 @@ export class UpstoxAdapter implements BrokerAdapter {
   }
 
   async placeOrder(req: PlaceOrderRequest): Promise<PlaceOrderResult> {
-    const token = await instrumentToken(req.symbol);
-    if (!token) return { brokerOrderId: null, status: "REJECTED", message: `No instrument token for ${req.symbol}` };
+    // Until the request is sent, every failure is a definite "not placed".
+    const notPlaced = (message: string): PlaceOrderResult => ({ brokerOrderId: null, status: "REJECTED", message });
+    let token: string | null;
+    try {
+      token = await upstoxInstrumentKey(req.symbol);
+    } catch (e) {
+      logger.error("upstox_instruments_failed", { err: String(e) });
+      return notPlaced("Could not load the Upstox instrument list, so the order was not sent.");
+    }
+    if (!token) return notPlaced(`${req.symbol} is not an NSE stock that can be traded through Upstox`);
     const headers = await this.authHeaders();
-    if (!headers) return { brokerOrderId: null, status: "REJECTED", message: "Not connected to Upstox" };
-    const body = {
-      quantity: req.quantity,
-      product: req.product === "DELIVERY" ? "D" : "I",
-      validity: "DAY",
-      price: req.orderType === "LIMIT" ? (req.limitPrice ?? 0) : 0,
-      instrument_token: token,
-      order_type: req.orderType,
-      transaction_type: req.side,
-      disclosed_quantity: 0,
-      trigger_price: 0,
-    };
+    if (!headers) return notPlaced("Not connected to Upstox");
+
+    // From here on the broker may have the order even when we see an error.
+    const unknown = (message: string): PlaceOrderResult => ({ brokerOrderId: null, status: "PENDING", message });
     let res: Response;
     try {
-      res = await fetch(`${BASE}/order/place`, {
+      res = await fetch(`${ORDER_BASE}/order/place`, {
         method: "POST",
         headers: { ...headers, "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+        body: JSON.stringify({
+          quantity: req.quantity,
+          product: req.product === "DELIVERY" ? "D" : "I",
+          validity: "DAY",
+          price: req.orderType === "LIMIT" ? (req.limitPrice ?? 0) : 0,
+          instrument_token: token,
+          order_type: req.orderType,
+          transaction_type: req.side,
+          disclosed_quantity: 0,
+          trigger_price: 0,
+          // One order in, one broker id out: we track a single id per order.
+          slice: false,
+          ...(req.tag ? { tag: req.tag } : {}),
+        }),
+        signal: AbortSignal.timeout(ORDER_TIMEOUT_MS),
       });
     } catch (e) {
-      // Network failure: the order status is UNKNOWN. We must NOT fabricate
-      // success or blindly retry — the orders service reconciles first.
       logger.error("upstox_place_network_error", { err: String(e) });
-      return { brokerOrderId: null, status: "PENDING", message: "Broker unreachable — reconciliation required" };
+      return unknown("Upstox did not answer, so it is not known whether the order was placed. Checking the order book; do not resubmit yet.");
     }
-    const data = (await res.json().catch(() => ({}))) as {
-      data?: { order_id?: string };
-      errors?: unknown;
-    };
-    if (!res.ok) {
-      return {
-        brokerOrderId: null,
-        status: "REJECTED",
-        message: `Upstox rejected order (${res.status}). Check the order ticket and try again.`,
-      };
+    const data = (await res.json().catch(() => null)) as { data?: { order_ids?: string[] } } | null;
+    const orderId = data?.data?.order_ids?.[0];
+    if (res.ok && orderId) return { brokerOrderId: String(orderId), status: "OPEN", message: "Accepted by Upstox" };
+    // Validation, auth and permission errors are a definite no. Server errors,
+    // timeouts, throttling and a success without an id are not.
+    if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) {
+      return notPlaced(`Upstox rejected the order (${res.status}). ${upstoxErrorText(data)}`.trim());
     }
-    return {
-      brokerOrderId: data.data?.order_id ?? null,
-      status: "OPEN",
-      message: "Accepted by Upstox",
-    };
+    logger.error("upstox_place_unclear", { status: res.status });
+    return unknown(`Upstox gave no clear answer (${res.status}), so it is not known whether the order was placed. Checking the order book; do not resubmit yet.`);
   }
 
   async cancelOrder(brokerOrderId: string): Promise<{ ok: boolean; message: string }> {
     const headers = await this.authHeaders();
     if (!headers) return { ok: false, message: "Not connected to Upstox" };
-    const res = await fetch(`${BASE}/order/cancel?order_id=${encodeURIComponent(brokerOrderId)}`, {
+    const res = await fetch(`${ORDER_BASE}/order/cancel?order_id=${encodeURIComponent(brokerOrderId)}`, {
       method: "DELETE",
       headers,
+      signal: AbortSignal.timeout(ORDER_TIMEOUT_MS),
     }).catch(() => null);
-    if (!res) return { ok: false, message: "Broker unreachable — will reconcile" };
-    return res.ok
-      ? { ok: true, message: "Cancel sent to Upstox" }
-      : { ok: false, message: `Upstox cancel failed (${res.status})` };
+    if (!res) return { ok: false, message: "Upstox did not answer the cancel request. The order may still be open; try again." };
+    if (res.ok) return { ok: true, message: "Cancel sent to Upstox" };
+    const body = await res.json().catch(() => null);
+    return { ok: false, message: `Upstox did not cancel the order (${res.status}). ${upstoxErrorText(body)}`.trim() };
   }
 
   async getOrder(brokerOrderId: string): Promise<RemoteOrder | null> {
-    try {
-      const data = await this.get<{ data?: Record<string, unknown> }>(
-        `/order/details?order_id=${encodeURIComponent(brokerOrderId)}`
-      );
-      const d = data.data ?? {};
-      const status = String(d.status ?? "");
-      return {
-        brokerOrderId,
-        symbol: String(d.tradingsymbol ?? ""),
-        side: d.transaction_type === "SELL" ? "SELL" : "BUY",
-        quantity: Number(d.quantity ?? 0),
-        status:
-          status === "complete" ? "COMPLETE" :
-          status === "cancelled" ? "CANCELLED" :
-          status === "rejected" ? "REJECTED" :
-          status === "open" ? "OPEN" : "PENDING",
-        avgFillPrice: Number(d.average_price ?? 0) || undefined,
-        filledQty: Number(d.filled_quantity ?? 0) || undefined,
-        message: typeof d.status_message === "string" ? d.status_message : undefined,
-      };
-    } catch {
-      return null;
-    }
+    const data = await this.get<{ data?: UpstoxOrderRow }>(
+      `/order/details?order_id=${encodeURIComponent(brokerOrderId)}`
+    );
+    if (!data.data?.status) return null;
+    return { ...(await toRemoteOrder(data.data)), brokerOrderId };
   }
 
+  /** Used by the reconciler to find orders whose submission outcome was unknown. */
   async getOrderBook(): Promise<RemoteOrder[]> {
-    // GET /order/retrieve-all — used by the reconciler to match orders whose
-    // submission outcome was unknown. Re-verify against current docs before
-    // enabling LIVE trading (docs/ASSUMPTIONS.md).
-    try {
-      const data = await this.get<{ data?: Record<string, unknown>[] }>("/order/retrieve-all");
-      return (data.data ?? []).map((row) => {
-        const o = row as {
-          order_id?: string;
-          tradingsymbol?: string;
-          transaction_type?: string;
-          quantity?: number;
-          status?: string;
-          average_price?: number;
-          filled_quantity?: number;
-          status_message?: string;
-        };
-        const s = String(o.status ?? "");
-        return {
-          brokerOrderId: String(o.order_id ?? ""),
-          symbol: String(o.tradingsymbol ?? ""),
-          side: o.transaction_type === "SELL" ? "SELL" : "BUY",
-          quantity: Number(o.quantity ?? 0),
-          status:
-            s === "complete" ? "COMPLETE" :
-            s === "cancelled" ? "CANCELLED" :
-            s === "rejected" ? "REJECTED" :
-            s === "open" ? "OPEN" : "PENDING",
-          avgFillPrice: Number(o.average_price ?? 0) || undefined,
-          filledQty: Number(o.filled_quantity ?? 0) || undefined,
-          message: typeof o.status_message === "string" ? o.status_message : undefined,
-        } as RemoteOrder;
-      });
-    } catch {
-      return [];
-    }
+    const data = await this.get<{ data?: UpstoxOrderRow[] }>("/order/retrieve-all");
+    return Promise.all((data.data ?? []).map(toRemoteOrder));
   }
 
   async getPositions(): Promise<RemotePosition[]> {
-    const data = await this.get<{ data?: Record<string, unknown>[] }>("/portfolio/short-term-positions");
-    return (data.data ?? []).map((p) => {
-      const row = p as { tradingsymbol?: string; quantity?: number; average_price?: number; pnl?: number };
-      return {
-        symbol: String(row.tradingsymbol ?? ""),
+    type Row = {
+      instrument_token?: string;
+      trading_symbol?: string;
+      product?: string;
+      quantity?: number;
+      average_price?: number | null;
+      buy_price?: number | null;
+      last_price?: number | null;
+      pnl?: number;
+      realised?: number;
+    };
+    const data = await this.get<{ data?: Row[] }>("/portfolio/short-term-positions");
+    return Promise.all(
+      (data.data ?? []).map(async (row) => ({
+        symbol: await symbolForUpstoxRow(row),
+        product: row.product === "D" ? ("DELIVERY" as const) : row.product === "I" ? ("INTRADAY" as const) : null,
         quantity: Number(row.quantity ?? 0),
-        avgPrice: Number(row.average_price ?? 0),
+        // average_price is null for positions opened today.
+        avgPrice: Number(row.average_price ?? row.buy_price ?? row.last_price ?? 0),
         pnl: Number(row.pnl ?? 0),
-      };
-    });
+        realizedToday: Number(row.realised ?? 0),
+      }))
+    );
   }
 
   async getHoldings(): Promise<RemoteHolding[]> {
-    const data = await this.get<{ data?: Record<string, unknown>[] }>("/portfolio/long-term-holdings");
-    return (data.data ?? []).map((h) => {
-      const row = h as { tradingsymbol?: string; quantity?: number; average_price?: number; last_price?: number; pnl?: number };
-      return {
-        symbol: String(row.tradingsymbol ?? ""),
+    type Row = {
+      instrument_token?: string;
+      trading_symbol?: string;
+      quantity?: number;
+      cnc_used_quantity?: number;
+      average_price?: number;
+      last_price?: number;
+      pnl?: number;
+    };
+    const data = await this.get<{ data?: Row[] }>("/portfolio/long-term-holdings");
+    return Promise.all(
+      (data.data ?? []).map(async (row) => ({
+        symbol: await symbolForUpstoxRow(row),
         quantity: Number(row.quantity ?? 0),
+        usedQuantity: Number(row.cnc_used_quantity ?? 0),
         avgPrice: Number(row.average_price ?? 0),
         lastPrice: Number(row.last_price ?? 0),
         pnl: Number(row.pnl ?? 0),
-      };
-    });
+      }))
+    );
   }
 
   async getFunds(): Promise<{ available: number; used: number }> {
-    const data = await this.get<{ data?: Record<string, number> }>("/user/get-funds-and-margin");
-    const d = data.data ?? {};
-    return {
-      available: Number(d.available_margin ?? d.equity_cash ?? 0),
-      used: Number(d.utilised_margin ?? 0),
-    };
+    const data = await this.get<{ data?: { equity?: { available_margin?: number; used_margin?: number } } }>(
+      "/user/get-funds-and-margin"
+    );
+    const equity = data.data?.equity;
+    if (typeof equity?.available_margin !== "number") {
+      throw new UpstoxError("BAD_RESPONSE", "Upstox did not return the available margin");
+    }
+    return { available: equity.available_margin, used: Number(equity.used_margin ?? 0) };
   }
 }
 
@@ -377,8 +401,8 @@ export class UpstoxError extends Error {
 }
 
 /**
- * getBrokerAdapter — resolves the adapter for a user's connection.
- * Falls back to MockBroker whenever Upstox is not connected/credentials absent.
+ * getBrokerAdapter — PAPER always gets the simulated broker; LIVE gets the
+ * user's own Upstox connection, or an error when there is none.
  */
 export async function getBrokerAdapter(
   opts: { mode?: "PAPER" | "LIVE"; userId?: string } = {}
@@ -412,6 +436,3 @@ export async function getBrokerAdapter(
   const { MockBroker } = await import("./mock-broker");
   return new MockBroker();
 }
-
-// Keep unused imports referenced for type-only consumers
-export type { RemoteOrder, RemotePosition, RemoteHolding };

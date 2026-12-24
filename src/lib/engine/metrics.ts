@@ -46,9 +46,10 @@ export function computeMetrics(
   const meanEx = excess.length ? excess.reduce((a, b) => a + b, 0) / excess.length : 0;
   const sharpe = std > 0 ? (meanEx / std) * Math.sqrt(TRADING_DAYS) : 0;
 
-  const downside = returns.filter((r) => r < rfDaily);
-  const downsideVar = downside.length > 1
-    ? downside.reduce((a, b) => a + (b - rfDaily) ** 2, 0) / downside.length
+  // Averaged over ALL days: dividing by the losing days only would score a
+  // strategy with one bad day as badly as one that loses every day.
+  const downsideVar = returns.length > 1
+    ? returns.reduce((a, b) => a + Math.min(0, b - rfDaily) ** 2, 0) / returns.length
     : 0;
   const downsideDev = Math.sqrt(downsideVar);
   const sortino = downsideDev > 0 ? (meanEx / downsideDev) * Math.sqrt(TRADING_DAYS) : 0;

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ZodError, ZodType } from "zod";
 import { CSRF_COOKIE, getSessionUser, type SessionUser } from "@/lib/auth/session";
-import { rateLimit } from "@/lib/rate-limit";
+import { sharedRateLimit } from "@/lib/rate-limit";
 import { logger } from "@/lib/log";
 
 export class ApiError extends Error {
@@ -79,13 +79,14 @@ export async function requireUser(
   return user;
 }
 
-export function enforceRateLimit(
+/** Per-client limit shared by all server instances. Always await it. */
+export async function enforceRateLimit(
   req: NextRequest,
   bucket: string,
   limit: number,
   windowSec: number
-): void {
-  const res = rateLimit(`${bucket}:${clientIp(req)}`, limit, windowSec);
+): Promise<void> {
+  const res = await sharedRateLimit(`${bucket}:${clientIp(req)}`, limit, windowSec);
   if (!res.ok) {
     throw new ApiError(429, "RATE_LIMITED", "Too many requests. Try again shortly.", {
       retryAfterSec: res.retryAfterSec,

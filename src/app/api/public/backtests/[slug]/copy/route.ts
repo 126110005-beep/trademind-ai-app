@@ -12,7 +12,7 @@ const MAX_SAVED = 50;
 /** Copies a shared strategy into the signed-in user's Strategy Lab. */
 const POST = handler(async (req: NextRequest, ctx: { params: Promise<Record<string, string>> }) => {
   await assertCsrf(req);
-  enforceRateLimit(req, "strategy-copy", 10, 600);
+  await enforceRateLimit(req, "strategy-copy", 10, 600);
   const user = await requireUser();
   const { slug } = await ctx.params;
   const run = await prisma.backtestRun.findFirst({

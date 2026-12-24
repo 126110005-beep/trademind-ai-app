@@ -38,13 +38,16 @@ chosen and documented here. None of these require user credentials.
 
 11. **Paper fills**: MARKET orders fill immediately at the simulated quote ±0.05% paper
     slippage; LIMIT orders rest in `ACCEPTED` and fill when the simulated feed touches the limit
-    (checked by the cron tick and on portfolio refresh).
+    (checked by the cron tick, and whenever the user opens their orders or portfolio).
 12. **Live mode**: additionally restricted to LIMIT orders via schema validation. The platform
     flag `LIVE_TRADING_ENABLED=false` silently downgrades any LIVE request to PAPER and is
     audited. Three gates total: env flag, per-user kill switch, per-order confirmation.
-13. **Broker timeout handling**: any network failure after submission marks the order `FAILED`
-    with "not confirmed — reconcile before retrying"; the reconciler queries the broker for the
-    truth before any retry path exists. No blind resubmission.
+    The kill switch and the value, exposure and loss limits do not block a manual sell of shares
+    the user already holds, so a safety control can never trap someone in a position. The kill
+    switch stops strategies and webhooks completely.
+13. **Broker timeout handling**: when the broker's answer is unclear (timeout, 429, 5xx, or no order
+    id), the order stays open as "not confirmed". The reconciler then looks for it at the broker by
+    its tag, which is our order id. No blind resubmission.
 14. **Daily loss limit** counts realised P&L booked today (conservative; unrealised P&L is shown
     in the UI but not auto-enforced).
 
@@ -54,32 +57,21 @@ chosen and documented here. None of these require user credentials.
     mirrored for app data. A Supabase Auth URL and anon key are required. SMTP is optional but
     Supabase email confirmation/recovery must be configured; bcrypt remains for legacy-account
     migration.
-16. **Rate limiting is in-process** (fine for single-instance free tiers). Upstash swap
-    documented; call signature unchanged.
+16. **Rate limits are counted in the database**, so they hold across serverless instances. An
+    in-memory limit takes over when the database cannot be reached.
 17. **RLS note**: demo mode enforces ownership in every query via Prisma `userId` filters and
-    server-side session checks. Supabase Postgres RLS policies are listed as a deploy step in
-    DEPLOY.md (an external gate for hosted/multi-tenant deployments).
+    server-side session checks. On Supabase, RLS must also be turned on to close the public REST
+    API (DEPLOY.md, A.2).
 18. **Docker**: SQLite volume profile is the default; compose also documents an optional local
     Postgres for parity with Supabase.
 
 ## Broker API (Upstox)
 
-19. **Verified against official docs** (accessed 2026-12-20): authorize dialog
-    `/v2/login/authorization/dialog`, token exchange `/v2/login/authorization/token`
-    (authorization_code), place order `POST /v2/order/place` (product D/I, instrument_token
-    `NSE_EQ|ISIN`), historical candles `/v2/historical-candle/:key/:interval/:to/:from`.
-20. **To re-verify before enabling LIVE** (same REST conventions, marked in code):
-    `DELETE /v2/order/cancel`, `GET /v2/order/retrieve-all`, `GET /v2/order/details`,
-    `GET /v2/portfolio/short-term-positions`, `GET /v2/portfolio/long-term-holdings`,
-    `GET /v2/user/get-funds-and-margin`, `GET /v2/market-quote/quotes`. Upstox instrument-master
-    CSV import (symbol → `NSE_EQ|ISIN` token mapping) is a documented deploy step.
-21. **Upstox tokens expire daily (~3:30 AM IST)** — the UI drives a daily reconnect flow; the
-    app never stores broker passwords (official OAuth only).
-
-## Design
-
-22. **Original branding** (TradeMind AI wordmark + generated SVG icon); no copying of existing
-    trading sites' layout identity.
-23. **Colour never the only signal**: every gain/loss renders with an arrow/icon alongside hue.
-24. **The pricing page is a placeholder** ("Coming soon"); the "Advisory" tier explicitly states
-    it will not exist (no advice).
+19. **Checked against the official docs** (2026-12-23): `POST /v3/order/place` and
+    `DELETE /v3/order/cancel` on `api-hft.upstox.com` (the v2 versions are deprecated),
+    `GET /v2/order/retrieve-all`, `GET /v2/order/details`, `GET /v2/portfolio/short-term-positions`,
+    `GET /v2/portfolio/long-term-holdings`, `GET /v2/user/get-funds-and-margin`,
+    `GET /v2/market-quote/quotes`, and the NSE instrument list. The OAuth and historical-candle
+    endpoints were checked on 2026-12-20.
+20. **Not yet run against a real Upstox account.** The tests use a fake Upstox built from those
+    docs. Place one small order by hand before enabling LIVE for anyone.

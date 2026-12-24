@@ -3,6 +3,7 @@ import { computeCharges } from "./charges";
 import { defaultParams, getStrategy } from "./strategies";
 import { buildCustomStrategy, type CustomRules } from "./custom";
 import type {
+  BacktestMetrics,
   BacktestResult,
   Candle,
   EquityPoint,
@@ -82,9 +83,15 @@ function execute(opts: ExecOptions): {
       // ENTRY at open with slippage (buy side: slip raises cost)
       const execPrice = c.open * (1 + config.slippagePct / 100);
       const budget = cash * (config.positionSizePct / 100);
-      // reserve an estimate for charges; entry charges computed on actual qty
-      const qty = Math.max(1, Math.floor(budget / execPrice));
-      const entryCharges = computeCharges(execPrice, qty, "BUY", config);
+      let qty = Math.max(1, Math.floor(budget / execPrice));
+      let entryCharges = computeCharges(execPrice, qty, "BUY", config);
+      // Charges come out of the same cash. At position sizes near 100% they do
+      // not fit, so buy fewer shares instead of skipping the trade.
+      while (qty > 1 && execPrice * qty + entryCharges.total > cash) {
+        const excess = execPrice * qty + entryCharges.total - cash;
+        qty = Math.max(1, qty - Math.ceil(excess / execPrice));
+        entryCharges = computeCharges(execPrice, qty, "BUY", config);
+      }
       const cost = execPrice * qty + entryCharges.total;
       if (cost <= cash) {
         cash -= cost;
@@ -129,8 +136,37 @@ function buildBenchmarkCurve(
   }));
 }
 
-function sliceCandles(candles: Candle[], fromIdx: number, toIdx: number): Candle[] {
-  return candles.slice(fromIdx, toIdx);
+/**
+ * Metrics for bars [from, to) of a full run, as if the window had started with
+ * the initial capital.
+ *
+ * Signals only use past bars, so a window of the full run holds no look-ahead.
+ * Running a strategy on the window's candles alone would start its indicators
+ * cold: a 200-day average has no value for the first 200 bars, which is longer
+ * than most test windows, so the strategy would simply never trade.
+ */
+function windowMetrics(
+  run: { equityCurve: EquityPoint[]; trades: Trade[] },
+  from: number,
+  to: number,
+  config: FeeConfig
+): BacktestMetrics {
+  const capital = config.initialCapital;
+  const before = from > 0 ? run.equityCurve[from - 1] : null;
+  const k = before && before.equity > 0 ? capital / before.equity : 1;
+  const kBench = before && before.benchmark > 0 ? capital / before.benchmark : 1;
+  let peak = capital;
+  const curve = run.equityCurve.slice(from, to).map((p) => {
+    const equity = p.equity * k;
+    peak = Math.max(peak, equity);
+    return { ...p, equity, benchmark: p.benchmark * kBench, drawdownPct: peak > 0 ? 1 - equity / peak : 0 };
+  });
+  const [first, last] = [curve[0].ts, curve[curve.length - 1].ts];
+  // A trade belongs to the window it closed in.
+  const trades = run.trades
+    .filter((t) => t.exitTs >= first && t.exitTs <= last)
+    .map((t) => ({ ...t, qty: t.qty * k, grossPnl: t.grossPnl * k, charges: t.charges * k, netPnl: t.netPnl * k }));
+  return computeMetrics(curve, trades, capital, config.riskFreePct, curve);
 }
 
 function runSingle(
@@ -217,23 +253,17 @@ export function runBacktest(args: RunBacktestArgs): BacktestResult {
   const splitIdx = Math.floor((candles.length * config.trainTestSplitPct) / 100);
   let split = null;
   if (splitIdx > 60 && candles.length - splitIdx > 20) {
-    const trainCandles = sliceCandles(candles, 0, splitIdx);
-    const testCandles = sliceCandles(candles, splitIdx, candles.length);
-    const trainBench = args.benchmarkCandles?.slice(0, splitIdx);
-    const testBench = args.benchmarkCandles?.slice(splitIdx);
-    const trainRun = runSingle(trainCandles, params, { ...config, initialCapital: config.initialCapital }, trainBench);
-    const testRun = runSingle(testCandles, params, { ...config, initialCapital: config.initialCapital }, testBench);
-    const trainMetrics = computeMetrics(trainRun.equityCurve, trainRun.trades, config.initialCapital, config.riskFreePct, trainRun.equityCurve);
-    const testMetrics = computeMetrics(testRun.equityCurve, testRun.trades, config.initialCapital, config.riskFreePct, testRun.equityCurve);
+    const trainMetrics = windowMetrics({ equityCurve, trades }, 0, splitIdx, config);
+    const testMetrics = windowMetrics({ equityCurve, trades }, splitIdx, candles.length, config);
     split = {
       train: trainMetrics,
       test: testMetrics,
-      trainBars: trainCandles.length,
-      testBars: testCandles.length,
-      trainFrom: trainCandles[0].ts,
-      trainTo: trainCandles[trainCandles.length - 1].ts,
-      testFrom: testCandles[0].ts,
-      testTo: testCandles[testCandles.length - 1].ts,
+      trainBars: splitIdx,
+      testBars: candles.length - splitIdx,
+      trainFrom: candles[0].ts,
+      trainTo: candles[splitIdx - 1].ts,
+      testFrom: candles[splitIdx].ts,
+      testTo: candles[candles.length - 1].ts,
     };
     // Overfitting heuristic: strong in-sample, weak out-of-sample.
     if (
@@ -254,6 +284,7 @@ export function runBacktest(args: RunBacktestArgs): BacktestResult {
 
   // ---- Walk-forward ----
   const walkForward: WalkForwardWindow[] = [];
+  const invested: BacktestMetrics[] = [];
   if (config.walkForward.enabled && config.walkForward.windows >= 2) {
     const windows = config.walkForward.windows;
     const testSize = Math.floor((candles.length * 0.3) / windows);
@@ -263,15 +294,13 @@ export function runBacktest(args: RunBacktestArgs): BacktestResult {
       const trainEnd = trainStart + trainSize;
       const testEnd = Math.min(trainEnd + testSize, candles.length);
       if (testEnd - trainEnd < 15) continue;
-      const wfTrain = sliceCandles(candles, trainStart, trainEnd);
-      const wfTest = sliceCandles(candles, trainEnd, testEnd);
-      const testRun = runSingle(wfTest, params, { ...config, initialCapital: config.initialCapital }, undefined);
-      const m = computeMetrics(testRun.equityCurve, testRun.trades, config.initialCapital, config.riskFreePct, testRun.equityCurve);
+      const m = windowMetrics({ equityCurve, trades }, trainEnd, testEnd, config);
+      if (m.exposurePct > 0) invested.push(m);
       walkForward.push({
-        trainFrom: wfTrain[0].ts,
-        trainTo: wfTrain[wfTrain.length - 1].ts,
-        testFrom: wfTest[0].ts,
-        testTo: wfTest[wfTest.length - 1].ts,
+        trainFrom: candles[trainStart].ts,
+        trainTo: candles[trainEnd - 1].ts,
+        testFrom: candles[trainEnd].ts,
+        testTo: candles[testEnd - 1].ts,
         testCagrPct: m.cagrPct,
         testSharpe: m.sharpe,
         testMaxDdPct: m.maxDrawdownPct,
@@ -279,10 +308,15 @@ export function runBacktest(args: RunBacktestArgs): BacktestResult {
       });
     }
     if (walkForward.length > 0) {
-      const positive = walkForward.filter((w) => w.testCagrPct > 0).length;
-      if (positive < walkForward.length / 2) {
+      // A window spent in cash says nothing about whether the strategy works.
+      const positive = invested.filter((m) => m.totalReturnPct > 0).length;
+      if (invested.length === 0) {
         warnings.push(
-          `Walk-forward check: only ${positive}/${walkForward.length} out-of-sample windows were profitable. Robustness is questionable.`
+          "Walk-forward check: the strategy held no position in any out-of-sample window, so this check says nothing about its robustness."
+        );
+      } else if (positive < invested.length / 2) {
+        warnings.push(
+          `Walk-forward check: only ${positive}/${invested.length} out-of-sample windows with a position were profitable. Robustness is questionable.`
         );
       }
     }

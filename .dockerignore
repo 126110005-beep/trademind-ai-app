@@ -1,0 +1,13 @@
+.git
+.agents
+.env
+.env.*
+!.env.example
+.next
+.vercel
+node_modules
+coverage
+db/*.db
+db/*.db-journal
+prisma/db
+download

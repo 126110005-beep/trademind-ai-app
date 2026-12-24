@@ -13,7 +13,8 @@ const TRANSITIONS: Record<OrderStatus, OrderStatus[]> = {
   // one broker round-trip. SUBMITTED → CANCELLED covers instant cancels.
   SUBMITTED: ["ACCEPTED", "FILLED", "PARTIALLY_FILLED", "REJECTED", "FAILED", "CANCELLED"],
   ACCEPTED: ["PARTIALLY_FILLED", "FILLED", "CANCELLED", "REJECTED", "FAILED"],
-  PARTIALLY_FILLED: ["FILLED", "CANCELLED", "REJECTED", "FAILED"],
+  // PARTIALLY_FILLED → PARTIALLY_FILLED: another slice of the same order filled.
+  PARTIALLY_FILLED: ["PARTIALLY_FILLED", "FILLED", "CANCELLED", "REJECTED", "FAILED"],
   FILLED: [],
   CANCELLED: [],
   REJECTED: [],
@@ -32,6 +33,13 @@ export function assertTransition(from: OrderStatus, to: OrderStatus): void {
   if (!TRANSITIONS[from].includes(to)) {
     throw new IllegalTransitionError(from, to);
   }
+}
+
+/** Every state from which `to` can legally be reached. Used as the WHERE clause
+ *  of status-conditional updates, so a transition that lost a race is a no-op
+ *  instead of overwriting the winner. */
+export function sourcesFor(to: OrderStatus): OrderStatus[] {
+  return (Object.keys(TRANSITIONS) as OrderStatus[]).filter((from) => TRANSITIONS[from].includes(to));
 }
 
 export function isTerminal(status: OrderStatus): boolean {

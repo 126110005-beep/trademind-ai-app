@@ -50,5 +50,7 @@ export async function api<T>(
 
 /** Generates an idempotency key for order submissions. */
 export function newIdempotencyKey(): string {
-  return `o-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  // randomUUID exists only on https and localhost.
+  const random = globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2, 12);
+  return `o-${Date.now().toString(36)}-${random}`;
 }

@@ -1,6 +1,7 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { api } from "@/lib/client/api";
 import { fmtINR, fmtDateTime } from "@/lib/utils";
 import { Badge, PnlBadge } from "@/components/ui/badge";
@@ -30,6 +31,21 @@ export default function PortfolioPage() {
     queryKey: ["portfolio"],
     queryFn: () => api<PortfolioResp>("/api/portfolio"),
     refetchInterval: 20_000,
+  });
+
+  const qc = useQueryClient();
+  const cancel = useMutation({
+    mutationFn: (orderId: string) =>
+      api<{ ok: boolean; filledQty: number; message: string | null }>("/api/orders/cancel", { method: "POST", body: { orderId } }),
+    onSuccess: (res) => {
+      if (res.ok) toast.success(res.filledQty > 0 ? `Order cancelled. ${res.filledQty} had already filled.` : "Order cancelled");
+      else toast.info(res.message || "The order is not cancelled yet. Check its status in a moment.");
+    },
+    onError: (e) => toast.error(e.message),
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ["portfolio"] });
+      qc.invalidateQueries({ queryKey: ["orders"] });
+    },
   });
 
   const sectorTotal = data ? Object.values(data.sectorExposure).reduce((a, b) => a + b, 0) : 0;
@@ -135,11 +151,20 @@ export default function PortfolioPage() {
             ) : (
               <ul className="space-y-2 text-sm">
                 {data!.openOrders.map((o) => (
-                  <li key={o.id} className="flex items-center justify-between">
-                    <span>
+                  <li key={o.id} className="flex items-center gap-2">
+                    <span className="min-w-0 flex-1">
                       <b>{o.side}</b> {o.quantity} {o.symbol} · {o.orderType}{o.limitPrice ? ` @ ${o.limitPrice}` : ""}
                     </span>
                     <Badge variant="secondary">{o.status}</Badge>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={cancel.isPending}
+                      onClick={() => cancel.mutate(o.id)}
+                      aria-label={`Cancel ${o.side} ${o.quantity} ${o.symbol}`}
+                    >
+                      Cancel
+                    </Button>
                   </li>
                 ))}
               </ul>

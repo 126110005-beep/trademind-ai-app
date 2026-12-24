@@ -18,7 +18,7 @@
 -- roles (public key, PostgREST) get zero rows and zero writes until real
 -- policies are added — which is exactly the intent.
 --
--- Add per-user policies later if you want PostgREST-level access (see DEPLOY.md);
+-- Add per-user policies later if you want PostgREST-level access;
 -- the app itself never queries through anon.
 
 alter table "User"              enable row level security;

@@ -262,7 +262,7 @@ function FeatureVisual({ i }: { i: number }) {
   }
   return (
     <div className="grid gap-2 sm:grid-cols-2">
-      {[["Kill switch", "Blocks every order instantly"], ["Max order value", "Caps order size in rupees"], ["Daily loss limit", "Stops trading after a bad day"], ["Audit trail", "Append-only record of actions"]].map(([a, b]) => (
+      {[["Kill switch", "Stops all buying and automation"], ["Max order value", "Caps order size in rupees"], ["Daily loss limit", "Stops trading after a bad day"], ["Audit trail", "Append-only record of actions"]].map(([a, b]) => (
         <div key={a} className="flex items-start gap-2.5 rounded-xl border border-white/[0.07] bg-black/20 p-3">
           <ShieldIcon className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
           <div><p className="text-xs font-semibold text-slate-200">{a}</p><p className="text-[11px] text-slate-500">{b}</p></div>

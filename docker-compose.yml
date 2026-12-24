@@ -2,13 +2,21 @@ version: "3.9"
 
 services:
   app:
-    build: .
+    build:
+      context: .
+      args:
+        NEXT_PUBLIC_SUPABASE_URL: "${NEXT_PUBLIC_SUPABASE_URL:?Set NEXT_PUBLIC_SUPABASE_URL in your shell or .env}"
+        NEXT_PUBLIC_SUPABASE_ANON_KEY: "${NEXT_PUBLIC_SUPABASE_ANON_KEY:?Set NEXT_PUBLIC_SUPABASE_ANON_KEY in your shell or .env}"
     ports:
       - "3000:3000"
     environment:
       DATABASE_URL: file:/app/db/custom.db
       SESSION_SECRET: "${SESSION_SECRET:?Set SESSION_SECRET in your shell or .env}"
       TOKEN_ENCRYPTION_KEY: "${TOKEN_ENCRYPTION_KEY:?Set TOKEN_ENCRYPTION_KEY in your shell or .env}"
+      NEXT_PUBLIC_SUPABASE_URL: "${NEXT_PUBLIC_SUPABASE_URL}"
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: "${NEXT_PUBLIC_SUPABASE_ANON_KEY}"
+      SUPABASE_SERVICE_ROLE_KEY: "${SUPABASE_SERVICE_ROLE_KEY:-}"
+      CRON_SECRET: "${CRON_SECRET:-}"
       APP_URL: http://localhost:3000
       DEMO_MODE: "true"
       LIVE_TRADING_ENABLED: "false"

@@ -17,12 +17,10 @@ credentials required) and **B) the demo→real upgrade path** (Upstox data + liv
    `postgresql://postgres.<ref>:<password>@aws-0-<region>.pooler.supabase.com:6543/postgres`
    The app automatically adds `pgbouncer=true&connection_limit=1` for Supabase pooler URLs
    on port 6543 (required for Prisma through the transaction pooler).
-3. In `prisma/schema.prisma` switch the datasource provider:
-   ```prisma
-   datasource db {
-     provider = "postgresql"          // was: "sqlite"
-     url      = env("DATABASE_URL")
-   }
+3. Switch Prisma to Postgres. This edits `prisma/schema.prisma` in your checkout; do not commit
+   that change. Builds do it by themselves.
+   ```bash
+   DATABASE_URL="postgresql://…:6543/postgres" node scripts/prepare-db.mjs
    ```
 4. Run the migration against Supabase from your machine:
    ```bash
@@ -32,21 +30,30 @@ credentials required) and **B) the demo→real upgrade path** (Upstox data + liv
    (Seeding is optional on the server; the app also runs against an empty universe with an
    explicit "no instruments seeded" empty state. Seed for full functionality.)
 
-### 2. Row Level Security (recommended for hosted Supabase)
+### 2. Row Level Security (required on Supabase)
 
-The app enforces ownership server-side on every query. For defence in depth, also enable RLS in
-the Supabase SQL editor. Example policy set (repeat per user table):
+Supabase publishes every table in the `public` schema through its REST API, and grants the
+`anon` role access to tables that `prisma db push` creates. The anon key is in the browser
+bundle, so **without this step anyone can read and change every row, including `User` and
+`Order`**. Run it once after every `prisma db push` that adds a table:
 
-```sql
-alter table "Watchlist" enable row level security;
-create policy "own rows" on "Watchlist"
-  for all using ("userId" = current_setting('app.user_id', true)::text);
+```bash
+npx prisma db execute --file scripts/enable-rls.sql --url "postgresql://…:6543/postgres"
 ```
 
-Because Next.js connects with a single pooled DB user, the application sets no per-request
-`app.user_id`; treat RLS as a second layer once you switch to Supabase Auth's JWT claims
-(see Path B step 5). This is an **external gate**: deploy without RLS only if you accept
-application-level enforcement alone, or wire Supabase Auth per the checklist.
+or paste `scripts/enable-rls.sql` into the Supabase SQL editor. The script lists tables by
+name, so add new tables to it. The app connects as the table owner, which RLS does not
+restrict, so it keeps working without any policies. Then check that nothing is left open; this
+must return no rows:
+
+```sql
+select relname from pg_class
+where relnamespace = 'public'::regnamespace and relkind = 'r'
+  and (not relrowsecurity or has_table_privilege('anon', oid, 'select'));
+```
+
+Ownership between users is enforced in the app, in every query. RLS here closes the public API;
+it does not replace those checks.
 
 ### 3. Vercel (Hobby)
 
@@ -107,9 +114,9 @@ Each step is independent; do them in order.
    UPSTOX_REDIRECT_URI=...
    DATA_SOURCE=upstox
    ```
-4. Import the Upstox instrument master (CSV from Upstox docs) so symbols map to
-   `NSE_EQ|ISIN` instrument tokens — populate the mapping consumed by
-   `setUpstoxInstrumentTokenResolver` (documented in `src/lib/market/upstox.ts`).
+4. Nothing to import: the server downloads the Upstox instrument list when it first needs it,
+   to map symbols to `NSE_EQ|ISIN` keys, and refreshes it every 6 hours. It must be able to reach
+   `assets.upstox.com`.
 5. Broker page → "Connect Upstox" → official OAuth login → token stored AES-256-GCM encrypted.
 6. Tokens expire daily (~3:30 AM IST): reconnect from the broker page when prompted.
 
@@ -119,7 +126,10 @@ Checklist (all must be true; enforced where technically possible, audited always
 
 1. `LIVE_TRADING_ENABLED=true` in the server env (platform master switch).
 2. `DEMO_MODE=false`.
-3. Re-verify the v2 endpoints marked in `src/lib/market/upstox.ts` against current Upstox docs.
+3. **Try it with a real Upstox account and one share first.** The adapter follows the Upstox v3 order
+   docs and is tested against a fake Upstox, but it has never placed an order on a real account.
+   Upstox may refuse orders from an IP address that is not registered with your app (error
+   `UDAPI1154`), and Vercel functions have no fixed outgoing IP address.
 4. Broker app approval + API subscription active on your Upstox account.
 5. **SEBI / regulatory review for algo trading** — external gate; consult the current SEBI
    framework for retail algo rules and your broker's requirements. The app claims nothing here.
@@ -142,19 +152,19 @@ into the local `User` table with the same id, so all app data still works.
    the old password (or via password reset), the old row and all its data are moved to the
    new Supabase Auth user id.
 4. Email confirmation: this project sets `mailer_autoconfirm=true` so demo sign-up works
-   without an email server. For production, configure custom SMTP in Supabase, set
+   without an email server. Anyone can then register any address, so the app never treats a
+   "confirmed" email as proof: an older account is attached only after its old password or a
+   link from a password-reset email. For production, configure custom SMTP in Supabase, set
    `mailer_autoconfirm=false`, and password-reset / verification emails will be delivered.
 5. Key code: `src/lib/supabase/server.ts`, `src/lib/supabase/admin.ts`,
    `src/lib/auth/session.ts`, `src/middleware.ts`, `src/app/auth/callback/route.ts`.
-6. RLS is still optional; wire it with `auth.uid()` claims (see A.2) if you enable it.
+6. RLS is required, see A.2.
 
-### 5. Upstash Redis (optional, multi-instance rate limiting)
+### 5. Rate limiting with several instances
 
-```
-UPSTASH_REDIS_REST_URL=...
-UPSTASH_REDIS_REST_TOKEN=...
-```
-Then swap the in-memory store in `src/lib/rate-limit.ts` for `@upstash/ratelimit` (single file).
+Nothing to set up. Limits are counted in the `DailyRateLimit` table, so all instances share them.
+If the database cannot be reached, each instance falls back to its own in-memory limit. The cron
+tick removes old counters.
 
 ---
 
@@ -162,9 +172,15 @@ Then swap the in-memory store in `src/lib/rate-limit.ts` for `@upstash/ratelimit
 
 ```bash
 docker compose up --build     # builds the app, SQLite profile, port 3000
-# Set a strong, local-only POSTGRES_PASSWORD in your shell or .env first.
-# The optional Postgres profile binds only to localhost:
-docker compose --profile postgres up
+```
+
+Set `SESSION_SECRET`, `TOKEN_ENCRYPTION_KEY`, `NEXT_PUBLIC_SUPABASE_URL` and
+`NEXT_PUBLIC_SUPABASE_ANON_KEY` in `.env` first; Compose stops with a message when one is missing.
+The two `NEXT_PUBLIC_*` values are built into the image, so rebuild after changing them.
+
+```bash
+# Optional Postgres, bound to localhost only. Needs POSTGRES_PASSWORD in your shell or .env.
+docker compose --profile postgres up postgres
 ```
 
 ## GitHub Actions cron (alternative to Vercel Cron)
@@ -187,8 +203,11 @@ repository secrets. Disable Vercel Cron first to avoid double-ticking.
   with `Authorization: Bearer <CRON_SECRET>` (and remove the Vercel cron to avoid double ticks).
 - **TradingView webhook**: Settings → TradingView webhook → Generate token. Use the displayed
   endpoint as the alert webhook URL and include the generated token in the JSON message body,
-  for example `{"token":"<generated-token>","symbol":"RELIANCE","side":"BUY","quantity":5,"id":"{{timenum}}"}`.
+  for example `{"token":"<generated-token>","symbol":"RELIANCE","side":"BUY","quantity":5,"id":"{{timenow}}"}`.
   The token is shown only once and stored as a hash. Always PAPER orders.
+  `quantity` must be a whole number; anything else is refused. Leave it out to use the default
+  size (as many shares as your max order value and cash allow). `id` must differ per alert:
+  `{{timenow}}` does that. A repeated `id` returns the first order instead of trading again.
 - **Alert channels** (optional, free tiers available):
   - Email: set `SMTP_URL` (and `MAIL_FROM`). Users can turn email alerts on/off in Settings.
   - Telegram: set `TELEGRAM_BOT_TOKEN` (from @BotFather). Users enter their chat ID in Settings.

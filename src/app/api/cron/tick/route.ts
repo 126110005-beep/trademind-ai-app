@@ -5,6 +5,7 @@ import { donchian, rsi, sma } from "@/lib/engine/indicators";
 import { getCandles, getQuotes } from "@/lib/market/data";
 import { processPendingPaperLimits, reconcileStuckOrders } from "@/lib/orders/service";
 import { runAutoPaperStrategies } from "@/lib/strategies/auto";
+import { pruneRateLimitCounters } from "@/lib/rate-limit";
 import { notifyUser } from "@/lib/notify";
 import { handler, jsonOk } from "@/lib/http";
 import { logger } from "@/lib/log";
@@ -185,11 +186,12 @@ const GET = handler(async (req: NextRequest) => {
 
     for (const alert of group) {
       const { hit, value, message } = evaluateAlert(alert, m);
-      await prisma.alert.update({
-        where: { id: alert.id },
+      // The user may have cancelled the alert since it was read.
+      const { count } = await prisma.alert.updateMany({
+        where: { id: alert.id, status: "ACTIVE" },
         data: { lastCheckedAt: new Date(), ...(hit ? { status: "TRIGGERED", triggeredAt: new Date(), triggeredValue: value } : {}) },
       });
-      if (hit) {
+      if (hit && count > 0) {
         triggered++;
         await notifyUser(alert.userId, `Alert: ${alert.symbol}`, message);
       }
@@ -203,6 +205,8 @@ const GET = handler(async (req: NextRequest) => {
   } catch (e) {
     logger.error("auto_paper_run_failed", { err: String(e) });
   }
+
+  await pruneRateLimitCounters().catch((e) => logger.error("rate_limit_prune_failed", { err: String(e) }));
 
   logger.info("cron_tick", { filled, triggered, reconciled, autoPaper });
   return jsonOk({ ok: true, paperLimitFills: filled, alertsTriggered: triggered, reconciled, autoPaper });
