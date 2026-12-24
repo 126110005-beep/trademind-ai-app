@@ -4,7 +4,7 @@ import { getEnv } from "@/lib/env";
 
 /**
  * Supabase client for Server Components, Route Handlers and Server Actions.
- * Sessions are stored in HTTP cookies managed by @supabase/ssr; middleware
+ * Sessions are stored in HTTP cookies managed by @supabase/ssr; the proxy
  * refreshes them on every request.
  */
 export async function createSupabaseServerClient() {
@@ -19,7 +19,7 @@ export async function createSupabaseServerClient() {
         try {
           cookiesToSet.forEach(({ name, value, options }) => cookieStore.set(name, value, options));
         } catch {
-          // Called from a Server Component; middleware refreshes the session.
+          // Called from a Server Component; the proxy refreshes the session.
         }
       },
     },

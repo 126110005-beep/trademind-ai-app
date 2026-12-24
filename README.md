@@ -88,7 +88,7 @@ src/
     orders/                state machine, risk checks, order service
     auth/                  session + password
     client/                CSRF-aware fetch helper
-  middleware.ts            anonymous CSRF cookie issuance
+  proxy.ts                 session refresh and anonymous CSRF cookie
 prisma/                    schema + deterministic seed
 tests/                     vitest unit/integration tests
 scripts/e2e-journey.ts     38-check HTTP journey test

@@ -8,7 +8,7 @@ import { createServerClient } from "@supabase/ssr";
  *    need it before they ever have a session). The double-submit check in
  *    assertCsrf() then validates the echoed header on mutating requests.
  */
-export async function middleware(req: NextRequest) {
+export async function proxy(req: NextRequest) {
   let res = NextResponse.next({ request: req });
 
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;

@@ -14,10 +14,6 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
-  eslint: {
-    // .github/workflows/ci.yml runs lint as its own step
-    ignoreDuringBuilds: true,
-  },
   async headers() {
     return [
       { source: "/(.*)", headers: securityHeaders },

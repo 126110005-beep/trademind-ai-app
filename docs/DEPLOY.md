@@ -157,7 +157,7 @@ into the local `User` table with the same id, so all app data still works.
    link from a password-reset email. For production, configure custom SMTP in Supabase, set
    `mailer_autoconfirm=false`, and password-reset / verification emails will be delivered.
 5. Key code: `src/lib/supabase/server.ts`, `src/lib/supabase/admin.ts`,
-   `src/lib/auth/session.ts`, `src/middleware.ts`, `src/app/auth/callback/route.ts`.
+   `src/lib/auth/session.ts`, `src/proxy.ts`, `src/app/auth/callback/route.ts`.
 6. RLS is required, see A.2.
 
 ### 5. Rate limiting with several instances
