@@ -86,7 +86,7 @@ const password = "E2ePassw0rdLong";
 
 async function signupVerifyAndAck(email: string): Promise<Jar> {
   const j = jar();
-  // GET a page first — middleware issues the CSRF cookie, stored into the jar.
+  // GET a page first — proxy issues the CSRF cookie, stored into the jar.
   await req(j, "GET", "/login");
   const s = await req(j, "POST", "/api/auth/signup", { email, password, name: "E2E User", acceptRisk: true });
   if (s.status !== 200) throw new Error(`signup failed: ${s.status} ${JSON.stringify(s.data)}`);
