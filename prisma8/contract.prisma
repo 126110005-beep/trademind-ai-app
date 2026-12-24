@@ -1,0 +1,353 @@
+// use prisma-8
+capabilities {
+  +postgres18
+  +postgresDriver
+}
+
+// TradeMind AI - data model
+// Demo mode runs on SQLite. For Supabase Postgres, switch the provider to
+// "postgresql" and point DATABASE_URL at your Supabase connection string
+// (see DEPLOY.md). The schema is identical on both engines.
+
+
+
+enum OrderStatus {
+  PENDING_SUBMIT
+  SUBMITTED
+  ACCEPTED
+  PARTIALLY_FILLED
+  FILLED
+  CANCELLED
+  REJECTED
+  FAILED
+}
+
+enum OrderMode {
+  PAPER
+  LIVE
+}
+
+enum OrderSide {
+  BUY
+  SELL
+}
+
+enum OrderType {
+  MARKET
+  LIMIT
+}
+
+enum ProductType {
+  DELIVERY
+  INTRADAY
+}
+
+enum TokenPurpose {
+  EMAIL_VERIFY
+  PASSWORD_RESET
+}
+
+enum AlertKind {
+  PRICE_ABOVE
+  PRICE_BELOW
+  RSI_ABOVE
+  RSI_BELOW
+  SMA200_CROSS_ABOVE
+  SMA200_CROSS_BELOW
+  HIGH_52W_BREAKOUT
+}
+
+enum AlertStatus {
+  ACTIVE
+  TRIGGERED
+  CANCELLED
+}
+
+enum BrokerStatus {
+  NOT_CONNECTED
+  CONNECTED
+  EXPIRED
+  REVOKED
+  ERROR
+}
+
+model User {
+  id                  String    @id @onCreate(cuid(2))
+  email               String    @unique
+  passwordHash        String    @default("") // passwords are managed by Supabase Auth
+  name                String    @default("")
+  emailVerified       Boolean   @default(false)
+  riskAcknowledgedAt  DateTime?
+  riskVersion         String?
+  killSwitch          Boolean   @default(false) // global user-level kill switch
+  telegramChatId      String    @default("") // optional Telegram alert chat
+  emailAlertsEnabled  Boolean   @default(true) // email alerts when SMTP is configured
+  webhookToken        String?   @unique // SHA-256 hash of the per-user TradingView webhook secret
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @onCreate(now()) @onUpdate(now())
+  deletedAt           DateTime?
+
+  watchlists         Watchlist[]
+  verificationTokens VerificationToken[]
+  backtests          BacktestRun[]
+  orders             Order[]
+  positions          Position[]
+  account            PortfolioAccount?
+  fills              Fill[]
+  auditLogs          AuditLog[]
+  alerts             Alert[]
+  notifications      Notification[]
+  riskSetting        RiskSetting?
+  brokerConnection   BrokerConnection?
+  savedStrategies    SavedStrategy[]
+  sessions           Session[]
+}
+
+model Session {
+  id          String   @id @onCreate(cuid(2))
+  userId      String
+  tokenHash   String   @unique
+  expiresAt   DateTime
+  createdAt   DateTime @default(now())
+  ip          String   @default("")
+  userAgent   String   @default("")
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId])
+}
+
+model VerificationToken {
+  id        String       @id @onCreate(cuid(2))
+  userId    String
+  tokenHash String       @unique
+  purpose   TokenPurpose
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime     @default(now())
+  user      User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId, purpose])
+}
+
+model Instrument {
+  symbol       String  @id // e.g. RELIANCE, NIFTY50
+  name         String
+  exchange     String // NSE / BSE
+  sector       String  @default("")
+  isIndex      Boolean @default(false)
+  lotSize      Int     @default(1)
+  tickSize     Float   @default(0.05)
+  dataSource   String  @default("DEMO_SIMULATED") // DEMO_SIMULATED | UPSTOX_LIVE etc.
+}
+
+model Candle {
+  symbol    String
+  ts        DateTime // daily bar timestamp (market date at 00:00 IST)
+  open      Float
+  high      Float
+  low      Float
+  close     Float
+  volume    Float
+  source    String   @default("DEMO_SIMULATED")
+  @@id([symbol, ts])
+  @@index([symbol, ts])
+}
+
+model Watchlist {
+  id        String   @id @onCreate(cuid(2))
+  userId    String
+  name      String
+  position  Int      @default(0)
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items     WatchlistItem[]
+  @@index([userId])
+}
+
+model WatchlistItem {
+  id          String @id @onCreate(cuid(2))
+  watchlistId String
+  symbol      String
+  position    Int    @default(0)
+  watchlist   Watchlist @relation(fields: [watchlistId], references: [id], onDelete: Cascade)
+  @@unique([watchlistId, symbol])
+  @@index([watchlistId])
+}
+
+model BacktestRun {
+  id          String   @id @onCreate(cuid(2))
+  userId      String
+  label       String
+  strategyId  String
+  paramsJson  String // JSON params + config (fees, slippage, split)
+  status      String   @default("COMPLETED") // COMPLETED | FAILED
+  resultsJson String // metrics + series + trades
+  warningsJson String @default("[]")
+  isPublic    Boolean  @default(false) // shared on the public /strategies page
+  publicSlug  String?  @unique
+  description String   @default("")
+  createdAt   DateTime @default(now())
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId, createdAt])
+}
+
+model SavedStrategy {
+  id           String    @id @onCreate(cuid(2))
+  userId       String
+  name         String
+  strategyId   String
+  symbol       String    @default("")
+  paramsJson   String // built-in params or custom risk params
+  rulesJson    String    @default("") // JSON CustomRules for strategyId="custom"
+  autoPaper    Boolean   @default(false) // cron evaluates latest daily bar and places paper orders
+  lastAutoBar  String    @default("") // last candle date processed by auto-paper
+  lastAutoAt   DateTime?
+  createdAt    DateTime  @default(now())
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId])
+  @@index([autoPaper])
+}
+
+// Durable order state machine. Transitions are enforced in code
+// (src/lib/orders/state-machine.ts) and every transition is audit-logged.
+model Order {
+  id              String      @id @onCreate(cuid(2))
+  userId          String
+  idempotencyKey  String      @unique
+  mode            OrderMode
+  symbol          String
+  side            OrderSide
+  quantity        Int
+  orderType       OrderType
+  product         ProductType
+  limitPrice      Float?
+  status          OrderStatus @default(PENDING_SUBMIT)
+  brokerOrderId   String?
+  estimatedValue  Float       @default(0)
+  charges         Float       @default(0)
+  avgFillPrice    Float?
+  filledQty       Int         @default(0)
+  brokerMessage   String? // broker response text (never contains secrets)
+  riskChecksJson  String      @default("{}")
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @onCreate(now()) @onUpdate(now())
+  submittedAt     DateTime?
+  finalAt         DateTime?
+  user            User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  fills           Fill[]
+  @@index([userId, createdAt])
+  @@index([userId, status])
+}
+
+model Fill {
+  id        String   @id @onCreate(cuid(2))
+  orderId   String
+  userId    String
+  quantity  Int
+  price     Float
+  charges   Float    @default(0)
+  realizedPnl Float  @default(0) // gross realised P&L booked by this fill (0 when opening)
+  at        DateTime @default(now())
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([orderId])
+  @@index([userId])
+}
+
+model Position {
+  id           String   @id @onCreate(cuid(2))
+  userId       String
+  symbol       String
+  product      ProductType
+  quantity     Int // signed: positive long, negative short
+  avgPrice     Float
+  realizedPnl  Float    @default(0)
+  openedAt     DateTime @default(now())
+  updatedAt    DateTime @onCreate(now()) @onUpdate(now())
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@unique([userId, symbol, product])
+  @@index([userId])
+}
+
+model PortfolioAccount {
+  userId           String   @id
+  cash             Float    @default(1000000) // demo starting cash ₹10,00,000
+  startingCash     Float    @default(1000000)
+  lastReconciledAt DateTime @default(now())
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// Append-only audit trail. The application never exposes update or delete
+// endpoints for this table and every state-changing action writes a row.
+model AuditLog {
+  id        String   @id @onCreate(cuid(2))
+  userId    String?
+  category  String // AUTH | WATCHLIST | STRATEGY | BACKTEST | ORDER | RISK | BROKER | ACCOUNT | ALERT
+  action    String // e.g. ORDER.PLACE, RISK.LIMIT_TRIGGERED
+  target    String   @default("") // e.g. order id, symbol
+  detailJson String  @default("{}") // structured metadata; secrets are never written here
+  ip        String   @default("")
+  createdAt DateTime @default(now())
+  user      User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  @@index([userId, createdAt])
+  @@index([category, createdAt])
+}
+
+model Alert {
+  id            String      @id @onCreate(cuid(2))
+  userId        String
+  symbol        String
+  kind          AlertKind
+  threshold     Float
+  status        AlertStatus @default(ACTIVE)
+  triggeredAt   DateTime?
+  triggeredValue Float?
+  lastCheckedAt DateTime?
+  createdAt     DateTime    @default(now())
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId, status])
+}
+
+model Notification {
+  id        String   @id @onCreate(cuid(2))
+  userId    String
+  title     String
+  body      String
+  read      Boolean  @default(false)
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId, read])
+}
+
+model RiskSetting {
+  userId           String  @id
+  maxOrderValue    Float   @default(100000)
+  maxGrossExposure Float   @default(500000)
+  dailyLossLimit   Float   @default(50000)
+  maxOrdersPerDay  Int     @default(50)
+  user             User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// Broker OAuth tokens are encrypted at rest with AES-256-GCM.
+// tokenCipher/tokenIv/tokenTag store the ciphertext parts; plaintext never
+// touches the database and never appears in logs.
+model BrokerConnection {
+  id              String       @id @onCreate(cuid(2))
+  userId          String       @unique
+  broker          String       @default("UPSTOX")
+  status          BrokerStatus @default(NOT_CONNECTED)
+  tokenCipher     String?
+  tokenIv         String?
+  tokenTag        String?
+  expiresAt       DateTime?
+  scopes          String       @default("")
+  lastConnectedAt DateTime?
+  lastReconciledAt DateTime?
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @onCreate(now()) @onUpdate(now())
+  user            User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model DailyRateLimit {
+  key       String @id // e.g. ORDER:userId:2026-12-20
+  count     Int    @default(0)
+  updatedAt DateTime @onCreate(now()) @onUpdate(now())
+}
