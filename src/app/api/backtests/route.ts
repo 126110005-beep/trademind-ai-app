@@ -6,7 +6,8 @@ import { getCandles } from "@/lib/market/data";
 import { backtestSchema } from "@/lib/validation";
 import { audit } from "@/lib/audit";
 import { enforceRateLimit, assertCsrf, handler, jsonOk, parseBody, requireUser } from "@/lib/http";
-import { DEFAULT_FEE_CONFIG, type Candle } from "@/lib/engine/types";
+import { DEFAULT_FEE_CONFIG } from "@/lib/engine/types";
+import { alignBenchmarkToSymbol } from "@/lib/engine/benchmark";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -14,7 +15,7 @@ export const maxDuration = 60;
 
 const POST = handler(async (req: NextRequest) => {
   await assertCsrf(req);
-  enforceRateLimit(req, "backtest", 20, 600);
+  await enforceRateLimit(req, "backtest", 20, 600);
   const user = await requireUser();
   const body = await parseBody(req, backtestSchema);
 
@@ -44,10 +45,6 @@ const POST = handler(async (req: NextRequest) => {
   if (symbolData.candles.length < 60) {
     return jsonOk({ error: { code: "INSUFFICIENT_DATA", message: "Need at least 60 trading days of data for this symbol" } }, { status: 422 });
   }
-  // Benchmark bars must line up date-for-date with the symbol bars. Yahoo
-  // returns different ranges per ticker (e.g. a recently listed stock), and
-  // index-based alignment compared unrelated dates in both the benchmark
-  // curve and momentum-rotation signals.
   const benchmarkCandles =
     benchData.candles.length > 100
       ? alignBenchmarkToSymbol(symbolData.candles, benchData.candles)
@@ -101,20 +98,5 @@ const POST = handler(async (req: NextRequest) => {
 
   return jsonOk({ runId: run.id, result }, { status: 201 });
 });
-
-function alignBenchmarkToSymbol(symbolCandles: Candle[], benchmark: Candle[]): Candle[] {
-  const sorted = [...benchmark].sort((a, b) => a.ts.localeCompare(b.ts));
-  const out: Candle[] = [];
-  let j = 0;
-  let current = sorted[0];
-  for (const c of symbolCandles) {
-    while (j < sorted.length && sorted[j].ts <= c.ts) {
-      current = sorted[j];
-      j++;
-    }
-    out.push({ ...current, ts: c.ts });
-  }
-  return out;
-}
 
 export { POST };

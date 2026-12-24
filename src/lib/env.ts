@@ -4,10 +4,17 @@ import { z } from "zod";
  * Central configuration. Validated lazily at first access with clear errors,
  * and eagerly by /api/health. Secrets never leave the server process.
  */
+const secret = (name: string, howTo: string) =>
+  z
+    .string()
+    .min(32, `${name} must be at least 32 chars`)
+    // The example values are public, so anyone could sign or decrypt with them.
+    .refine((v) => !v.startsWith("change-me"), `${name} is still the example value. Generate one: ${howTo}`);
+
 const EnvSchema = z.object({
   DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
-  SESSION_SECRET: z.string().min(32, "SESSION_SECRET must be at least 32 chars"),
-  TOKEN_ENCRYPTION_KEY: z.string().min(32, "TOKEN_ENCRYPTION_KEY must be at least 32 chars"),
+  SESSION_SECRET: secret("SESSION_SECRET", "openssl rand -base64 48"),
+  TOKEN_ENCRYPTION_KEY: secret("TOKEN_ENCRYPTION_KEY", "openssl rand -hex 32"),
   APP_URL: z.string().default("http://localhost:3000"),
   NEXT_PUBLIC_SUPABASE_URL: z.string().url("NEXT_PUBLIC_SUPABASE_URL must be a valid URL"),
   NEXT_PUBLIC_SUPABASE_ANON_KEY: z.string().min(1, "NEXT_PUBLIC_SUPABASE_ANON_KEY is required"),

@@ -410,7 +410,7 @@ export function BacktestResultView({ runId }: { runId: string }) {
                       <TableHead className="text-right">CAGR</TableHead>
                       <TableHead className="text-right">Sharpe</TableHead>
                       <TableHead className="text-right">Max DD</TableHead>
-                      <TableHead className="text-right">Trades</TableHead>
+                      <TableHead className="text-right">Closed trades</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>

@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { ensureLocalUser } from "@/lib/auth/session";
+import { EMAIL_PROOF_COOKIE, ensureLocalUser } from "@/lib/auth/session";
 import { resetPasswordSchema } from "@/lib/validation";
 import { audit } from "@/lib/audit";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
@@ -8,7 +8,7 @@ import { ApiError, assertCsrf, enforceRateLimit, handler, jsonOk, parseBody } fr
 export const runtime = "nodejs";
 
 const POST = handler(async (req: NextRequest) => {
-  enforceRateLimit(req, "reset", 10, 3600);
+  await enforceRateLimit(req, "reset", 10, 3600);
   await assertCsrf(req);
   const { password } = await parseBody(req, resetPasswordSchema);
 
@@ -23,7 +23,11 @@ const POST = handler(async (req: NextRequest) => {
     throw new ApiError(400, "RESET_FAILED", error.message || "Could not update password");
   }
 
-  const local = await ensureLocalUser(userData.user);
+  // Changing the password also ended every other session, so an older account
+  // can now be attached safely even if someone else registered this email first.
+  const local = await ensureLocalUser(userData.user, {
+    emailProof: req.cookies.get(EMAIL_PROOF_COOKIE)?.value,
+  });
   await audit({
     userId: local?.id,
     category: "AUTH",

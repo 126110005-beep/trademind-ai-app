@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import type { Order } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { rateLimit } from "@/lib/rate-limit";
+import { sharedRateLimit } from "@/lib/rate-limit";
 import { audit } from "@/lib/audit";
 import { logger } from "@/lib/log";
 import { hashToken } from "@/lib/crypto";
@@ -18,6 +19,35 @@ function fail(status: number, code: string, message: string) {
     { ok: false, error: { code, message } },
     { status, headers: { "Cache-Control": "no-store" } }
   );
+}
+
+function orderResponse(order: Order, duplicate: boolean) {
+  return NextResponse.json(
+    {
+      ok: true,
+      duplicate,
+      orderId: order.id,
+      status: order.status,
+      symbol: order.symbol,
+      side: order.side,
+      quantity: order.quantity,
+      avgFillPrice: order.avgFillPrice,
+      message: duplicate
+        ? "This alert id was already handled, so no new order was placed"
+        : "Paper order accepted",
+    },
+    { headers: { "Cache-Control": "no-store" } }
+  );
+}
+
+const MAX_QUANTITY = 100000;
+
+/** undefined = no quantity sent; null = sent but not a usable whole number. */
+function parseQuantity(raw: unknown): number | null | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  // TradingView placeholders such as {{strategy.order.contracts}} arrive as text.
+  const n = typeof raw === "number" ? raw : typeof raw === "string" && /^\d+(\.0+)?$/.test(raw.trim()) ? Number(raw) : NaN;
+  return Number.isInteger(n) && n >= 1 && n <= MAX_QUANTITY ? n : null;
 }
 
 /**
@@ -45,7 +75,7 @@ export async function POST(req: NextRequest) {
     if (!user || user.deletedAt) return fail(401, "UNAUTHORIZED", "Invalid webhook token");
     if (!user.emailVerified) return fail(403, "EMAIL_UNVERIFIED", "Verify your email before using the webhook");
 
-    const limited = rateLimit(`tv-webhook:${user.id}`, 20, 60);
+    const limited = await sharedRateLimit(`tv-webhook:${user.id}`, 20, 60);
     if (!limited.ok) return fail(429, "RATE_LIMITED", "Too many webhook calls. Try again shortly.");
 
     const rawSymbol = String(body.symbol ?? "").trim().toUpperCase().replace(/^[A-Z]+:/, "").replace(/-EQ$/, "");
@@ -59,16 +89,15 @@ export async function POST(req: NextRequest) {
 
     const product = String(body.product ?? "DELIVERY").toUpperCase() === "INTRADAY" ? "INTRADAY" : "DELIVERY";
 
+    // Never guess a size: falling back to the default would turn a typo or an
+    // unfilled placeholder into the largest order the user's limits allow.
+    const requestedQty = parseQuantity(body.quantity ?? body.qty);
+    if (requestedQty === null) {
+      return fail(400, "INVALID_QUANTITY", `"quantity" must be a whole number from 1 to ${MAX_QUANTITY}. Leave it out to use the default size.`);
+    }
+
     const instrument = await getInstrument(symbol);
     if (!instrument) return fail(400, "UNKNOWN_SYMBOL", `Unknown instrument ${symbol}`);
-
-    const quote = (await getQuotes([symbol]))[0];
-    const price = quote?.lastPrice ?? 0;
-
-    const requestedQty = Number(body.quantity ?? body.qty ?? 0);
-    let quantity = Number.isInteger(requestedQty) && requestedQty >= 1 && requestedQty <= 100000 ? requestedQty : 0;
-    if (!quantity) quantity = await defaultPaperQuantity(user.id, symbol, side, price);
-    if (quantity < 1) return fail(422, "ZERO_QUANTITY", "No size available (no funds, no holdings, or quantity below 1)");
 
     const alertId = body.id ?? body.orderId ?? (body.strategy as Record<string, unknown> | undefined)?.order_id;
     const idempotencyKey =
@@ -76,9 +105,31 @@ export async function POST(req: NextRequest) {
         ? `tv-${user.id.slice(0, 8)}-${hashToken(`${user.id}:${String(alertId)}`).slice(0, 36)}`
         : `tv-${crypto.randomUUID().replace(/-/g, "").slice(0, 32)}`;
 
+    // The same alert delivered twice must not trade twice. A different alert
+    // that reuses the id is a mistake in the alert message, so say so.
+    const earlier = await prisma.order.findUnique({ where: { idempotencyKey } });
+    if (earlier) {
+      if (
+        earlier.symbol !== symbol ||
+        earlier.side !== side ||
+        earlier.product !== product ||
+        (requestedQty !== undefined && earlier.quantity !== requestedQty)
+      ) {
+        return fail(409, "ALERT_ID_REUSED", 'This alert id was already used for a different order. Use "id": "{{timenow}}" so every alert has its own id.');
+      }
+      return orderResponse(earlier, true);
+    }
+
+    let quantity = requestedQty;
+    if (quantity === undefined) {
+      const quote = (await getQuotes([symbol]))[0];
+      quantity = await defaultPaperQuantity(user.id, symbol, side, quote?.lastPrice ?? 0);
+      if (quantity < 1) return fail(422, "ZERO_QUANTITY", "No size available (no funds, no holdings, or the price is above your order limit)");
+    }
+
     const order = await placeOrder(
       sessionUserFromRow(user),
-      { symbol, side, quantity, orderType: "MARKET", product, mode: "PAPER" },
+      { symbol, side, quantity, orderType: "MARKET", product, mode: "PAPER", automated: true },
       idempotencyKey,
       "tradingview-webhook"
     );
@@ -89,19 +140,7 @@ export async function POST(req: NextRequest) {
       target: symbol,
       detail: { side, qty: quantity, orderId: order.id },
     });
-    return NextResponse.json(
-      {
-        ok: true,
-        orderId: order.id,
-        status: order.status,
-        symbol,
-        side,
-        quantity,
-        avgFillPrice: order.avgFillPrice,
-        message: "Paper order accepted",
-      },
-      { headers: { "Cache-Control": "no-store" } }
-    );
+    return orderResponse(order, false);
   } catch (e) {
     const domain = e as { status?: unknown; code?: unknown; message?: unknown };
     if (typeof domain.status === "number" && domain.status >= 400 && domain.status < 600 && typeof domain.message === "string") {

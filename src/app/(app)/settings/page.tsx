@@ -52,7 +52,7 @@ export default function SettingsPage() {
     symbol: "RELIANCE",
     side: "BUY",
     quantity: 5,
-    id: "{{timenum}}",
+    id: "{{timenow}}",
   }, null, 2);
 
   useEffect(() => {
@@ -249,7 +249,7 @@ export default function SettingsPage() {
           <div className="flex items-center justify-between rounded-md border p-3">
             <div>
               <p className="font-medium">Global kill switch</p>
-              <p className="text-xs text-muted-foreground">Blocks ALL order placement instantly (paper and live).</p>
+              <p className="text-xs text-muted-foreground">Blocks all buying, automatic strategies and webhook orders, paper and live. You can still sell what you hold and cancel open orders.</p>
             </div>
             <Switch checked={risk.data?.killSwitch ?? false} disabled={!risk.data || toggleKill.isPending} onCheckedChange={(v) => toggleKill.mutate(v)} aria-label="Kill switch" />
           </div>

@@ -4,6 +4,7 @@ import { DEFAULT_FEE_CONFIG, type Candle, type FeeConfig } from "@/lib/engine/ty
 import { STRATEGIES, getStrategy, defaultParams } from "@/lib/engine/strategies";
 import { computeMetrics, computeMonthlyReturns } from "@/lib/engine/metrics";
 import { runBacktest } from "@/lib/engine/backtest";
+import { alignBenchmarkToSymbol } from "@/lib/engine/benchmark";
 import { buildCustomStrategy, type CustomRules } from "@/lib/engine/custom";
 import { assertTransition, isTerminal, canCancel, IllegalTransitionError } from "@/lib/orders/state-machine";
 import { generateDemoCandles, DEMO_INSTRUMENTS } from "@/lib/market/demo-data";
@@ -211,7 +212,7 @@ describe("backtester — behaviour and metrics", () => {
       params: defaultParams(strat),
       config: cfg({
         slippagePct: 0,
-        brokerage: { flatPerOrder: 0, pctPerOrder: 0, useFlatBelowValue: 0 },
+        brokerage: { flatPerOrder: 0, pctPerOrder: 0 },
         stt: { deliveryBuy: 0, deliverySell: 0, intradaySell: 0 },
         exchangeFeePct: 0, sebiFeePerCrore: 0, gstPct: 0, stampDutyPct: 0,
       }),
@@ -370,5 +371,106 @@ describe("order state machine", () => {
     expect(isTerminal("SUBMITTED")).toBe(false);
     expect(canCancel("ACCEPTED")).toBe(true);
     expect(canCancel("FILLED")).toBe(false);
+  });
+});
+
+// A symbol whose 50/200-day averages cross several times.
+const infy = generateDemoCandles(DEMO_INSTRUMENTS.find((i) => i.symbol === "INFY")!);
+const smaDef = getStrategy("sma_crossover")!;
+
+describe("out-of-sample windows", () => {
+  const run = (over: Partial<Parameters<typeof runBacktest>[0]> = {}) =>
+    runBacktest({
+      strategyId: smaDef.id, symbol: "INFY", label: "x", candles: infy, params: defaultParams(smaDef),
+      config: cfg({ walkForward: { enabled: true, windows: 3 } }), dataInfo: { source: "X", missingBars: 0 }, ...over,
+    });
+
+  it("trade a 50/200 crossover, although no window is 200 bars long", () => {
+    const r = run();
+    const inWindow = (w: (typeof r.walkForward)[number]) =>
+      r.trades.filter((t) => t.exitTs >= w.testFrom && t.exitTs <= w.testTo).length;
+    expect(r.walkForward.map((w) => w.trades)).toEqual(r.walkForward.map(inWindow));
+    expect(r.walkForward.some((w) => w.testCagrPct !== 0)).toBe(true);
+    expect(r.split!.train.totalTrades + r.split!.test.totalTrades).toBe(r.trades.length);
+  });
+
+  it("chain up to the full result, so nothing is lost or counted twice", () => {
+    const r = run();
+    const full = 1 + r.metrics.totalReturnPct / 100;
+    const parts = (1 + r.split!.train.totalReturnPct / 100) * (1 + r.split!.test.totalReturnPct / 100);
+    expect(parts).toBeCloseTo(full, 10);
+    const bench = (m: { benchmarkCagrPct: number }, bars: number) => (1 + m.benchmarkCagrPct / 100) ** (bars / 252);
+    // The test window's benchmark starts from its own first day.
+    const testBars = infy.slice(-r.split!.testBars);
+    expect(bench(r.split!.test, testBars.length)).toBeCloseTo(testBars.at(-1)!.close / testBars[0].close, 6);
+  });
+
+  it("do not change when later data changes", () => {
+    const first = run().walkForward[0];
+    const cut = infy.findIndex((c) => c.ts === first.testTo) + 1;
+    const changed = infy.map((c, i) => (i < cut ? c : { ...c, open: c.open * 3, high: c.high * 3, low: c.low * 3, close: c.close * 3 }));
+    expect(run({ candles: changed }).walkForward[0]).toEqual(first);
+  });
+
+  it("use the benchmark for relative momentum", () => {
+    const args = { strategyId: "momentum_rotation", params: { lookback: 20, bufferPct: 1 } };
+    const flat = infy.map((c) => ({ ...c, close: 100 }));
+    const rising = infy.map((c, i) => ({ ...c, close: 100 * 1.01 ** i }));
+    expect(run({ ...args, benchmarkCandles: flat }).walkForward).not.toEqual(run({ ...args, benchmarkCandles: rising }).walkForward);
+  });
+
+  it("say so when the strategy was never invested, instead of calling it unprofitable", () => {
+    const quiet = infy.map((c) => ({ ...c, open: 100, high: 100, low: 100, close: 100 }));
+    const warnings = run({ candles: quiet }).warnings.filter((w) => w.startsWith("Walk-forward"));
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatch(/held no position/);
+  });
+});
+
+describe("costs", () => {
+  it("caps brokerage at the flat amount for orders of any size", () => {
+    const brokerage = (value: number) => computeCharges(value, 1, "BUY", cfg()).brokerage;
+    expect(brokerage(10_000)).toBeCloseTo(3);
+    expect([200_000, 200_001, 1_000_000].map(brokerage)).toEqual([20, 20, 20]);
+  });
+
+  it("still trades when the whole balance is used, and never overspends", () => {
+    const at = (positionSizePct: number) =>
+      runBacktest({
+        strategyId: smaDef.id, symbol: "INFY", label: "x", candles: infy, params: defaultParams(smaDef),
+        config: cfg({ positionSizePct }), dataInfo: { source: "X", missingBars: 0 },
+      });
+    const all = at(100);
+    expect(all.trades.length).toBeGreaterThan(0);
+    expect(all.trades.length).toBe(at(95).trades.length);
+    // Exposure above 100% would mean that cash went negative.
+    expect(Math.max(...all.equityCurve.map((p) => p.exposure))).toBeLessThanOrEqual(1);
+  });
+});
+
+describe("benchmark alignment", () => {
+  it("matches by date and carries the last known value over gaps", () => {
+    const c = (ts: string, close: number) => ({ ts, open: close, high: close, low: close, close, volume: 1 });
+    const symbol = [c("2026-01-05", 1), c("2026-01-06", 1), c("2026-01-07", 1)];
+    const benchmark = [c("2026-01-07", 30), c("2026-01-02", 10), c("2026-01-05", 20)];
+    expect(alignBenchmarkToSymbol(symbol, benchmark).map((b) => [b.ts, b.close])).toEqual([
+      ["2026-01-05", 20],
+      ["2026-01-06", 20],
+      ["2026-01-07", 30],
+    ]);
+    expect(alignBenchmarkToSymbol(symbol, [])).toEqual([]);
+  });
+});
+
+describe("sortino", () => {
+  it("averages downside over all days, not only the losing ones", () => {
+    // +1% on nine days and -1% on the tenth, with no risk-free rate.
+    let equity = 100;
+    const curve = [equity, ...Array.from({ length: 10 }, (_, i) => (equity *= i === 9 ? 0.99 : 1.01))].map((e, i) => ({
+      ts: `2026-01-${String(i + 1).padStart(2, "0")}`, equity: e, drawdownPct: 0, benchmark: 100, exposure: 1,
+    }));
+    const mean = (9 * 0.01 - 0.01) / 10;
+    const downside = Math.sqrt(0.01 ** 2 / 10);
+    expect(computeMetrics(curve, [], 100, 0, curve).sortino).toBeCloseTo((mean / downside) * Math.sqrt(252), 6);
   });
 });

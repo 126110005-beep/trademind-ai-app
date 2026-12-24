@@ -15,15 +15,17 @@ const GET = handler(async () => {
   } catch {
     db = "error";
   }
+  const healthy = env.ok && db === "ok";
+  // Uptime checks and load balancers look at the status code, not the body.
   return jsonOk({
-    status: env.ok && db === "ok" ? "healthy" : "degraded",
+    status: healthy ? "healthy" : "degraded",
     config: env.ok ? "valid" : { errors: env.errors },
     database: db,
     demoMode: config?.DEMO_MODE ?? true,
     liveTradingEnabled: config?.LIVE_TRADING_ENABLED ?? false,
     market: getMarketStatus(),
     time: new Date().toISOString(),
-  });
+  }, { status: healthy ? 200 : 503 });
 });
 
 export { GET };

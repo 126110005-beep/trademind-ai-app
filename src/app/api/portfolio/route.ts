@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { isDemoMode } from "@/lib/env";
 import { getQuotes, getMarketStatus } from "@/lib/market/data";
-import { reconcileStuckOrders } from "@/lib/orders/service";
+import { refreshOpenOrders } from "@/lib/orders/service";
 import { handler, jsonOk, requireUser } from "@/lib/http";
 
 export const runtime = "nodejs";
@@ -9,8 +9,7 @@ export const dynamic = "force-dynamic";
 
 const GET = handler(async () => {
   const user = await requireUser();
-  // Resolve stuck transient orders before valuing the portfolio (best-effort).
-  await reconcileStuckOrders(user.id).catch(() => undefined);
+  await refreshOpenOrders(user.id);
   const account = await prisma.portfolioAccount.findUnique({ where: { userId: user.id } });
   const positions = await prisma.position.findMany({ where: { userId: user.id } });
   const orders = await prisma.order.findMany({

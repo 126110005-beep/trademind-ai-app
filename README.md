@@ -28,10 +28,24 @@ account, broker API keys, and SMTP are not required for paper trading. The defau
 Run the test suites:
 
 ```bash
-npm run test         # engine, indicators, charges, state machine, and health endpoint tests
+npm run test         # unit tests, no database needed
 npm run lint && npm run type-check
 npm run build        # production build
-npm run test:e2e     # 40-check end-to-end journey against a running dev server
+npm run test:e2e     # 38-check end-to-end journey against a running dev server
+```
+
+### Tests that need a database
+
+`npm run test:db` covers what mocks cannot show: order races, account recovery, rate limits and
+the cron tick. It writes rows, so it only accepts a database on your own machine. CI runs it too.
+
+```bash
+docker run --rm -d -p 5433:5432 -e POSTGRES_HOST_AUTH_METHOD=trust postgres:17-alpine
+export DATABASE_URL=postgresql://postgres@127.0.0.1:5433/postgres
+node scripts/prepare-db.mjs && npx prisma db push && npm run test:db
+
+unset DATABASE_URL    # back to SQLite; also undoes the edit to prisma/schema.prisma
+node scripts/prepare-db.mjs && npx prisma generate
 ```
 
 ## What's inside
@@ -39,10 +53,10 @@ npm run test:e2e     # 40-check end-to-end journey against a running dev server
 | Area | Detail |
 | --- | --- |
 | **Frontend** | Next.js 15 App Router + TypeScript + Tailwind + shadcn-style components, Framer Motion (subtle), TradingView Lightweight Charts v5, Recharts. Dark/light themes, command palette (Ctrl/Cmd+K), keyboard shortcuts (g-d/g-m/g-l/...), mobile bottom nav, PWA installable. |
-| **Backend** | Next.js route handlers, Zod validation everywhere, CSRF double-submit + same-origin checks, in-process rate limiting, structured logs with secret redaction, security headers. |
+| **Backend** | Next.js route handlers, Zod validation everywhere, CSRF double-submit + same-origin checks, rate limits shared across instances, structured logs with secret redaction, security headers. |
 | **Data** | Prisma + SQLite locally. Ownership checked server-side on **every** query. Postgres (Supabase) ready — same schema, see DEPLOY.md. |
 | **Auth** | Supabase Auth for signup, sign-in, email confirmation, and password recovery; users are mirrored into the local database. Bcrypt is retained for legacy-account migration. |
-| **Market data** | Yahoo Finance is the default (`YAHOO_LIVE`); `DATA_SOURCE=demo` uses seeded `DEMO_SIMULATED` data. The technical screener and cross-symbol robustness report accept user-supplied CSV and process it in-browser without uploading it. `BrokerAdapter` supports paper execution and the Upstox v2 OAuth/REST integration. |
+| **Market data** | Yahoo Finance is the default (`YAHOO_LIVE`); `DATA_SOURCE=demo` uses seeded `DEMO_SIMULATED` data. The technical screener and cross-symbol robustness report accept user-supplied CSV and process it in-browser without uploading it. `BrokerAdapter` supports paper execution and the Upstox OAuth/REST integration (live orders have not yet been tried on a real account). |
 | **Backtest engine** | Pure TypeScript module (`src/lib/engine`) with **no access to order execution**. No look-ahead (signals on bar i, execution at bar i+1 open), Indian charges (brokerage, STT, exchange, SEBI, GST, stamp duty), slippage, train/test split, walk-forward, parameter-sensitivity heatmap, overfitting warnings, and a daily equity-curve replay with recorded entry/exit rationale. |
 | **Orders** | Durable state machine + idempotency keys, risk gates (kill switch, max order value, max exposure, daily loss, order-rate), truthful broker-failure handling with reconciliation before any retry. The paper position-size calculator uses user-entered values; a paper-fill journal stores notes in per-user browser storage only. Both are research tools, not advice. |
 | **Audit** | Append-only `AuditLog` (no update/delete code paths). Consent, orders, broker responses, risk triggers, cancellations — never secrets. |
@@ -77,10 +91,11 @@ src/
   middleware.ts            anonymous CSRF cookie issuance
 prisma/                    schema + deterministic seed
 tests/                     vitest unit/integration tests
-scripts/e2e-journey.ts     40-check HTTP journey test
+scripts/e2e-journey.ts     38-check HTTP journey test
 docs/                      ASSUMPTIONS.md, DEPLOY.md, API.md
 docker-compose.yml         local Postgres profile (optional)
-.github/workflows/cron.yml scheduled tick (optional CI cron)
+.github/workflows/ci.yml   lint, types, tests, build, database tests
+.github/workflows/cron.yml manual cron tick
 ```
 
 ## Environment
@@ -109,6 +124,7 @@ See DEPLOY.md for the full demo→real upgrade path and live-trading gates.
 | `npm run setup` | Create schema + seed demo data |
 | `npm run build` / `start` | Production build / serve |
 | `npm run lint` / `type-check` | ESLint / tsc |
-| `npm run test` | Vitest unit + integration |
-| `npm run test:e2e` | 40-check journey vs running server |
+| `npm run test` | Vitest unit tests |
+| `npm run test:db` | Database tests (local Postgres) |
+| `npm run test:e2e` | 38-check journey vs running server |
 | `npm run db:seed` | Re-seed simulated data (idempotent) |

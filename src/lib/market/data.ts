@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { getEnv } from "@/lib/env";
 import { istShifted } from "@/lib/ist";
+import { logger } from "@/lib/log";
 import type { Candle } from "@/lib/engine/types";
 import { DEMO_INSTRUMENTS, demoInstrumentBySymbol, generateDemoCandles } from "./demo-data";
 import { demoInstrumentsInfo } from "./demo-data";
@@ -96,26 +97,28 @@ export async function ensureRealCandles(symbol: string, force = false): Promise<
   try {
     const candles = await fetchYahooCandles(symbol);
     if (candles.length === 0) return;
-    await prisma.candle.deleteMany({ where: { symbol } });
-    for (let i = 0; i < candles.length; i += 500) {
-      await prisma.candle.createMany({
-        data: candles.slice(i, i + 500).map((c) => ({
-          symbol,
-          ts: new Date(c.ts + "T00:00:00.000Z"),
-          open: c.open,
-          high: c.high,
-          low: c.low,
-          close: c.close,
-          volume: c.volume,
-          source: YAHOO_SOURCE,
-        })),
-      });
+    const rows = candles.map((c) => ({
+      symbol,
+      ts: new Date(c.ts + "T00:00:00.000Z"),
+      open: c.open,
+      high: c.high,
+      low: c.low,
+      close: c.close,
+      volume: c.volume,
+      source: YAHOO_SOURCE,
+    }));
+    const inserts = [];
+    for (let i = 0; i < rows.length; i += 500) {
+      inserts.push(prisma.candle.createMany({ data: rows.slice(i, i + 500) }));
     }
-    await prisma.instrument.updateMany({
-      where: { symbol },
-      data: { dataSource: YAHOO_SOURCE },
-    });
+    // One transaction: if an insert fails, the old candles must still be there.
+    await prisma.$transaction([
+      prisma.candle.deleteMany({ where: { symbol } }),
+      ...inserts,
+      prisma.instrument.updateMany({ where: { symbol }, data: { dataSource: YAHOO_SOURCE } }),
+    ]);
   } catch (e) {
+    logger.error("candle_refresh_failed", { symbol, err: String(e) });
     // Keep existing rows when a refresh fails; only fail when nothing is stored.
     if (!latest) throw e;
   }

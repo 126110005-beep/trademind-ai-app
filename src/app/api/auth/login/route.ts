@@ -16,7 +16,7 @@ import {
 export const runtime = "nodejs";
 
 const POST = handler(async (req: NextRequest) => {
-  enforceRateLimit(req, "login", 10, 300);
+  await enforceRateLimit(req, "login", 10, 300);
   await assertCsrf(req);
   const body = await parseBody(req, loginSchema);
   const ip = clientIp(req);
@@ -46,7 +46,11 @@ const POST = handler(async (req: NextRequest) => {
     throw new ApiError(401, "BAD_CREDENTIALS", "Incorrect email or password");
   }
 
-  const local = await ensureLocalUser(attempt.data.user);
+  const local = await ensureLocalUser(attempt.data.user).catch(async (e) => {
+    // Do not leave a session behind that every other endpoint will refuse.
+    await supabase.auth.signOut({ scope: "local" }).catch(() => undefined);
+    throw e;
+  });
   if (!local || local.deletedAt) {
     await supabase.auth.signOut({ scope: "local" });
     throw new ApiError(403, "ACCOUNT_DELETED", "This account has been deleted");

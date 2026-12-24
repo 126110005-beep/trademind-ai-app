@@ -22,7 +22,7 @@ describe("health endpoint", () => {
       );
       const body = await response.json();
 
-      expect(response.status).toBe(200);
+      expect(response.status).toBe(503);
       expect(body.status).toBe("degraded");
       expect(body.config.errors).toContain(
         "NEXT_PUBLIC_SUPABASE_URL: NEXT_PUBLIC_SUPABASE_URL must be a valid URL"

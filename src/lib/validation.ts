@@ -84,9 +84,8 @@ export const backtestConfigSchema = z.object({
     .object({
       flatPerOrder: z.number().min(0).max(1000).default(20),
       pctPerOrder: z.number().min(0).max(1).default(0.03),
-      useFlatBelowValue: z.number().min(0).default(200000),
     })
-    .default({ flatPerOrder: 20, pctPerOrder: 0.03, useFlatBelowValue: 200000 }),
+    .default({ flatPerOrder: 20, pctPerOrder: 0.03 }),
   stt: z
     .object({
       deliveryBuy: z.number().default(0.1),

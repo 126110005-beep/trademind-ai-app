@@ -15,7 +15,7 @@ const GET = handler(async (req: NextRequest) => {
     return jsonOk({ demo: false, items: [] });
   }
   const user = await requireUser({ requireVerified: false });
-  enforceRateLimit(req, "demo-inbox", 30, 600);
+  await enforceRateLimit(req, "demo-inbox", 30, 600);
   const email = req.nextUrl.searchParams.get("email")?.toLowerCase() ?? "";
   if (!email || email !== user.email.toLowerCase()) {
     return jsonOk({ demo: true, items: [] });

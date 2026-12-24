@@ -8,7 +8,7 @@ import { assertCsrf, enforceRateLimit, handler, jsonOk, parseBody } from "@/lib/
 export const runtime = "nodejs";
 
 const POST = handler(async (req: NextRequest) => {
-  enforceRateLimit(req, "resend-verification", 3, 3600);
+  await enforceRateLimit(req, "resend-verification", 3, 3600);
   await assertCsrf(req);
   const { email } = await parseBody(req, resendVerificationSchema);
 

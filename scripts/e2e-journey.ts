@@ -165,13 +165,13 @@ async function main() {
     const huge = await req(A, "POST", "/api/orders", { symbol: "RELIANCE", side: "BUY", quantity: 100000, orderType: "MARKET", product: "DELIVERY", confirm: true, mode: "PAPER" }, { idemKey: `e2e-${rand}-huge` });
     check("order above max-order-value limit blocked (422)", huge.status === 422 && huge.data?.error?.code === "RISK_BLOCKED");
 
-    // (d) kill switch ON → all orders blocked
+    // (d) kill switch ON → buying blocked
     const ksOn = await req(A, "POST", "/api/risk/kill-switch", { enabled: true });
     check("kill switch enabled", ksOn.status === 200 && ksOn.data.killSwitch === true);
     const blocked = await req(A, "POST", "/api/orders", { symbol: "INFY", side: "BUY", quantity: 1, orderType: "MARKET", product: "DELIVERY", confirm: true, mode: "PAPER" }, { idemKey: `e2e-${rand}-ks` });
     check("order blocked while kill switch ON (422)", blocked.status === 422);
-    await req(A, "POST", "/api/risk/kill-switch", { enabled: false });
-    check("kill switch disabled again", true);
+    const ksOff = await req(A, "POST", "/api/risk/kill-switch", { enabled: false });
+    check("kill switch disabled again", ksOff.status === 200 && ksOff.data.killSwitch === false);
   }
 
   // ---------- paper order + idempotency ----------

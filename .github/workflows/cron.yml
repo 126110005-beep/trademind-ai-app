@@ -15,6 +15,7 @@ jobs:
     steps:
       - name: Ping cron tick
         run: |
-          curl -sS -o /dev/null -w "%{http_code}\n" \
+          # Without --fail-with-body a 401 or 500 would still show as a green run.
+          curl -sS --fail-with-body --max-time 90 \
             -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
             "${{ secrets.APP_URL }}/api/cron/tick"

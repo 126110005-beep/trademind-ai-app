@@ -1,10 +1,11 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { AlertTriangle } from "lucide-react";
-import { api, newIdempotencyKey, ApiClientError } from "@/lib/client/api";
+import { api, ApiClientError } from "@/lib/client/api";
+import { MAX_ORDER_QUANTITY, OrderKey, parseOrderQuantity } from "@/lib/client/order-draft";
 import { fmtINR } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -51,8 +52,11 @@ export function OrderTicketDialog({
   const [step, setStep] = useState<"edit" | "confirm">("edit");
   const [placed, setPlaced] = useState<{ status: string; message?: string } | null>(null);
 
-  const qty = Math.max(1, parseInt(quantity, 10) || 0);
-  const limit = parseFloat(limitPrice) || undefined;
+  const orderKey = useRef(new OrderKey());
+
+  const qty = parseOrderQuantity(quantity);
+  const limit = orderType === "LIMIT" ? parseFloat(limitPrice) || undefined : undefined;
+  const ready = qty !== null && (orderType === "MARKET" || (limit !== undefined && limit > 0));
 
   const estimate = useQuery({
     queryKey: ["estimate", symbol, side, qty, orderType, product, limit],
@@ -61,18 +65,20 @@ export function OrderTicketDialog({
         method: "POST",
         body: { symbol, side, quantity: qty, orderType, product, limitPrice: limit },
       }),
-    enabled: open && qty > 0,
+    enabled: open && ready,
   });
 
   const place = useMutation({
     mutationFn: async (mode: "PAPER" | "LIVE") => {
+      const body = { symbol, side, quantity: qty, orderType, product, limitPrice: limit, confirm: true, mode };
       return api<{ order: { id: string; status: string; brokerMessage?: string } }>("/api/orders", {
         method: "POST",
-        headers: { "Idempotency-Key": newIdempotencyKey() },
-        body: { symbol, side, quantity: qty, orderType, product, limitPrice: limit, confirm: true, mode },
+        headers: { "Idempotency-Key": orderKey.current.forOrder(body) },
+        body,
       });
     },
     onSuccess: (res) => {
+      orderKey.current.succeeded();
       setPlaced({ status: res.order.status, message: res.order.brokerMessage });
       toast.success(`Paper order ${res.order.status.toLowerCase()} — ID ${res.order.id.slice(0, 8)}…`);
       setConfirmed(false);
@@ -81,7 +87,11 @@ export function OrderTicketDialog({
       qc.invalidateQueries({ queryKey: ["orders"] });
     },
     onError: (e) => {
-      const msg = e instanceof ApiClientError ? e.payload.message : e.message;
+      orderKey.current.failed(e);
+      const msg =
+        e instanceof ApiClientError
+          ? e.payload.message
+          : "No answer from the server, so this order may already be placed. Press the button again to check. It will not be placed twice.";
       const checks = e instanceof ApiClientError ? e.payload.checks : undefined;
       toast.error(msg, {
         description: checks?.map((c) => `${c.ok ? "✓" : "✗"} ${c.name}: ${c.detail}`).join("\n"),
@@ -142,7 +152,7 @@ export function OrderTicketDialog({
         ) : step === "edit" ? (
           <div className="grid gap-4">
             <div className="grid grid-cols-2 gap-3">
-              <div className="grid gap-1.5">
+              <div className="grid content-start gap-1.5">
                 <Label htmlFor="ot-side">Side</Label>
                 <Select value={side} onValueChange={(v) => setSide(v as "BUY" | "SELL")}>
                   <SelectTrigger id="ot-side"><SelectValue /></SelectTrigger>
@@ -154,7 +164,10 @@ export function OrderTicketDialog({
               </div>
               <div className="grid gap-1.5">
                 <Label htmlFor="ot-qty">Quantity</Label>
-                <Input id="ot-qty" name="quantity" type="number" min={1} autoComplete="off" value={quantity} onChange={(e) => setQuantity(e.target.value)} />
+                <Input id="ot-qty" name="quantity" type="number" min={1} max={MAX_ORDER_QUANTITY} step={1} autoComplete="off" value={quantity} aria-invalid={qty === null} aria-describedby={qty === null ? "ot-qty-error" : undefined} onChange={(e) => setQuantity(e.target.value)} />
+                {qty === null && (
+                  <p id="ot-qty-error" className="text-xs text-danger">Enter a whole number from 1 to {MAX_ORDER_QUANTITY.toLocaleString("en-IN")}.</p>
+                )}
               </div>
               <div className="grid gap-1.5">
                 <Label htmlFor="ot-type">Order type</Label>
@@ -218,7 +231,7 @@ export function OrderTicketDialog({
             </label>
 
             <div className="flex gap-2">
-              <Button className="flex-1" disabled={!confirmed || estBusy || qty < 1 || place.isPending} onClick={() => place.mutate("PAPER")}>
+              <Button className="flex-1" disabled={!confirmed || estBusy || !ready || place.isPending} onClick={() => place.mutate("PAPER")}>
                 {place.isPending ? "Submitting…" : "Confirm & place paper order"}
               </Button>
             </div>

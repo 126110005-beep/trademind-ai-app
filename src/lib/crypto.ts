@@ -24,8 +24,14 @@ export function randomToken(bytes = 32): string {
   return randomBytes(bytes).toString("hex");
 }
 
+/**
+ * AES-256 needs exactly 32 bytes. 64 hex characters are used as they are. Any
+ * other value (a base64 string, say) passes the length check in env.ts, so it is
+ * hashed to 32 bytes instead of failing when the first user connects a broker.
+ */
 function encryptionKey(): Buffer {
-  return Buffer.from(getEnv().TOKEN_ENCRYPTION_KEY, "hex");
+  const key = getEnv().TOKEN_ENCRYPTION_KEY;
+  return /^[0-9a-f]{64}$/i.test(key) ? Buffer.from(key, "hex") : createHash("sha256").update(key).digest();
 }
 
 export interface SealedValue {

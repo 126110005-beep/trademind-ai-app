@@ -9,13 +9,18 @@ import { Input, Label } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardDescription } from "@/components/ui/card";
 import { api } from "@/lib/client/api";
 
+const LINK_ERRORS: Record<string, string> = {
+  auth_callback: "That email link has expired or was already used. Request a new one.",
+  email_in_use: 'An older account already uses this email. Use "Forgot password?" to prove the email is yours.',
+};
+
 function LoginForm() {
   const router = useRouter();
   const params = useSearchParams();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(LINK_ERRORS[params.get("error") ?? ""] ?? null);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
