@@ -415,10 +415,10 @@ export async function getBrokerAdapter(
     }
     const userId = opts.userId;
     if (!userId) throw new UpstoxError("NO_USER", "Live broker adapter needs the owning user");
-    const { prisma } = await import("@/lib/prisma");
+    const { orm } = await import("@/lib/prisma");
     const { openToken } = await import("@/lib/crypto");
     // Only the calling user's own connection is ever used.
-    const conn = await prisma.brokerConnection.findUnique({ where: { userId } });
+    const conn = await orm.BrokerConnection.where({ userId }).first();
     if (
       !conn ||
       conn.broker !== "UPSTOX" ||

@@ -68,7 +68,7 @@ vi.mock("@/lib/supabase/admin", () => ({
   }),
 }));
 
-import { prisma } from "@/lib/prisma";
+import { notFound, orm } from "@/lib/prisma";
 import { hashToken } from "@/lib/crypto";
 import { AccountConflictError, createEmailProof, EMAIL_PROOF_COOKIE, ensureLocalUser } from "@/lib/auth/session";
 import { ensureUserDefaults, placeOrder } from "@/lib/orders/service";
@@ -96,20 +96,18 @@ function post(body: unknown, cookies: Record<string, string> = {}): NextRequest 
 
 /** An account from before Supabase Auth, with something worth stealing. */
 async function legacyAccount() {
-  const user = await prisma.user.create({
-    data: {
+  const user = await orm.User.create({
       email: `${uniqueKey()}@test.local`,
       passwordHash: await bcrypt.hash(OLD_PASSWORD, 4),
       emailVerified: true,
       webhookToken: hashToken(uniqueKey()),
       telegramChatId: "12345",
-    },
-  });
+    });
   await ensureUserDefaults(user.id);
-  await prisma.portfolioAccount.update({ where: { userId: user.id }, data: { cash: 777 } });
+  await ((await orm.PortfolioAccount.where({ userId: user.id }).updateFirst({ cash: 777 })) ?? notFound("PortfolioAccount"));
   return user;
 }
-const cashOf = async (userId: string) => (await prisma.portfolioAccount.findUnique({ where: { userId } }))?.cash;
+const cashOf = async (userId: string) => (await orm.PortfolioAccount.where({ userId }).first())?.cash;
 
 beforeEach(() => {
   sb.users.clear();
@@ -131,12 +129,12 @@ describe("taking over an account from before Supabase Auth", () => {
     expect((await res.json()).error.code).toBe("EMAIL_IN_USE");
     expect(sb.signedInAs).toBeNull();
     expect(await cashOf(legacy.id)).toBe(777);
-    expect(await prisma.user.findUnique({ where: { id: attacker.id } })).toBeNull();
+    expect(await orm.User.where({ id: attacker.id }).first()).toBeNull();
   });
 
   it("is refused at signup, also for an account that has no old password", async () => {
     const legacy = await legacyAccount();
-    await prisma.user.update({ where: { id: legacy.id }, data: { passwordHash: "" } });
+    await ((await orm.User.where({ id: legacy.id }).updateFirst({ passwordHash: "" })) ?? notFound("User"));
     const res = await signup(post({ email: legacy.email, password: "Attacker-pass-1", name: "X", acceptRisk: true }), ctx);
     expect(res.status).toBe(409);
     expect(sb.users.size).toBe(0);
@@ -166,12 +164,12 @@ describe("taking over an account from before Supabase Auth", () => {
     const { user } = await res.json();
     expect(user.id).toBe(sb.users.get(legacy.email)!.id);
     expect(await cashOf(user.id)).toBe(777);
-    expect(await prisma.user.findUnique({ where: { id: user.id } })).toMatchObject({
+    expect(await orm.User.where({ id: user.id }).first()).toMatchObject({
       email: legacy.email,
       webhookToken: legacy.webhookToken,
       telegramChatId: "12345",
     });
-    expect(await prisma.user.findUnique({ where: { id: legacy.id } })).toBeNull();
+    expect(await orm.User.where({ id: legacy.id }).first()).toBeNull();
   });
 
   /** Forgot password → open the emailed link → choose a new password. */
@@ -216,45 +214,41 @@ describe("deleting an account", () => {
     await seedReliance();
     const { email, user } = await signedInUser();
     await connectUpstox(user.id);
-    await prisma.user.update({ where: { id: user.id }, data: { webhookToken: hashToken(uniqueKey()), telegramChatId: "12345" } });
-    await prisma.alert.create({ data: { userId: user.id, symbol: "RELIANCE", kind: "PRICE_ABOVE", threshold: 1 } });
-    await prisma.savedStrategy.create({ data: { userId: user.id, name: "S", strategyId: "custom", paramsJson: "{}", autoPaper: true } });
-    await prisma.backtestRun.create({
-      data: { userId: user.id, label: "L", strategyId: "s", paramsJson: "{}", resultsJson: "{}", isPublic: true, publicSlug: uniqueKey(), description: "by Asha" },
-    });
+    await ((await orm.User.where({ id: user.id }).updateFirst({ webhookToken: hashToken(uniqueKey()), telegramChatId: "12345" })) ?? notFound("User"));
+    await orm.Alert.create({ userId: user.id, symbol: "RELIANCE", kind: "PRICE_ABOVE", threshold: 1 });
+    await orm.SavedStrategy.create({ userId: user.id, name: "S", strategyId: "custom", paramsJson: "{}", autoPaper: true });
+    await orm.BacktestRun.create({ userId: user.id, label: "L", strategyId: "s", paramsJson: "{}", resultsJson: "{}", isPublic: true, publicSlug: uniqueKey(), description: "by Asha" });
     const filled = await placeOrder(user, paperMarket(), uniqueKey(), "test");
     const resting = await placeOrder(user, paperLimit(), uniqueKey(), "test");
 
     expect((await remove(email)).status).toBe(200);
 
     const where = { userId: user.id };
-    expect(await prisma.user.findUnique({ where: { id: user.id } })).toMatchObject({
+    expect(await orm.User.where({ id: user.id }).first()).toMatchObject({
       name: "Deleted user",
       email: `deleted-${user.id}@invalid.local`,
       webhookToken: null,
       telegramChatId: "",
       emailAlertsEnabled: false,
     });
-    expect(await prisma.brokerConnection.count({ where })).toBe(0);
-    expect(await prisma.alert.count({ where })).toBe(0);
-    expect(await prisma.savedStrategy.count({ where: { ...where, autoPaper: true } })).toBe(0);
-    expect(await prisma.backtestRun.findFirst({ where })).toMatchObject({ isPublic: false, publicSlug: null, description: "" });
-    expect((await prisma.order.findUnique({ where: { id: filled.id } }))?.status).toBe("FILLED");
-    expect((await prisma.order.findUnique({ where: { id: resting.id } }))?.status).toBe("CANCELLED");
+    expect(await (await orm.BrokerConnection.where(where).aggregate((a) => ({ n: a.count() }))).n).toBe(0);
+    expect(await (await orm.Alert.where(where).aggregate((a) => ({ n: a.count() }))).n).toBe(0);
+    expect(await (await orm.SavedStrategy.where({ ...where, autoPaper: true }).aggregate((a) => ({ n: a.count() }))).n).toBe(0);
+    expect(await orm.BacktestRun.where(where).first()).toMatchObject({ isPublic: false, publicSlug: null, description: "" });
+    expect((await orm.Order.where({ id: filled.id }).first())?.status).toBe("FILLED");
+    expect((await orm.Order.where({ id: resting.id }).first())?.status).toBe("CANCELLED");
   });
 
   it("is refused while a live order is open, because nobody would track it", async () => {
     const { email, user } = await signedInUser();
     await connectUpstox(user.id);
-    await prisma.order.create({
-      data: {
+    await orm.Order.create({
         userId: user.id, idempotencyKey: uniqueKey(), symbol: "RELIANCE", side: "BUY", orderType: "LIMIT",
         product: "DELIVERY", quantity: 1, limitPrice: 1, mode: "LIVE", status: "ACCEPTED",
-      },
-    });
+      });
     const res = await remove(email);
     expect(res.status).toBe(409);
-    expect((await prisma.user.findUnique({ where: { id: user.id } }))?.deletedAt).toBeNull();
-    expect(await prisma.brokerConnection.count({ where: { userId: user.id } })).toBe(1);
+    expect((await orm.User.where({ id: user.id }).first())?.deletedAt).toBeNull();
+    expect(await (await orm.BrokerConnection.where({ userId: user.id }).aggregate((a) => ({ n: a.count() }))).n).toBe(1);
   });
 });

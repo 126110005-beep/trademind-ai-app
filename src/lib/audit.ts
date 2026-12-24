@@ -1,4 +1,4 @@
-import { prisma } from "@/lib/prisma";
+import { orm } from "@/lib/prisma";
 import { logger } from "@/lib/log";
 import { REDACT_KEYS_PLACEHOLDER } from "./redact-guards";
 
@@ -32,16 +32,14 @@ export async function audit(input: {
       if (REDACT_KEYS_PLACEHOLDER.test(k)) continue;
       safeDetail[k] = typeof v === "object" && v !== null ? JSON.stringify(v).slice(0, 500) : v;
     }
-    await prisma.auditLog.create({
-      data: {
+    await orm.AuditLog.create({
         userId: input.userId ?? null,
         category: input.category,
         action: input.action,
         target: (input.target ?? "").slice(0, 120),
         detailJson: JSON.stringify(safeDetail),
         ip: (input.ip ?? "").slice(0, 64),
-      },
-    });
+      });
   } catch (e) {
     // Audit failures must never break the main flow, but must be visible.
     logger.error("audit_write_failed", {

@@ -1,4 +1,4 @@
-import { prisma } from "@/lib/prisma";
+import { orm } from "@/lib/prisma";
 import { getEnv } from "@/lib/env";
 import { logger } from "@/lib/log";
 import { sendEmail } from "@/lib/mail";
@@ -32,17 +32,14 @@ export async function notifyUser(userId: string, title: string, body: string): P
   const result: NotifyResult = { email: "skipped", telegram: "skipped" };
 
   try {
-    await prisma.notification.create({ data: { userId, title: title.slice(0, 160), body: body.slice(0, 1000) } });
+    await orm.Notification.create({ userId, title: title.slice(0, 160), body: body.slice(0, 1000) });
   } catch (e) {
     logger.error("notification_create_failed", { userId, err: String(e) });
   }
 
   let user: { email: string; emailAlertsEnabled: boolean; telegramChatId: string; deletedAt: Date | null } | null = null;
   try {
-    user = await prisma.user.findUnique({
-      where: { id: userId },
-      select: { email: true, emailAlertsEnabled: true, telegramChatId: true, deletedAt: true },
-    });
+    user = await orm.User.where({ id: userId }).select("email", "emailAlertsEnabled", "telegramChatId", "deletedAt").first();
   } catch (e) {
     logger.error("notification_user_lookup_failed", { userId, err: String(e) });
   }

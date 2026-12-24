@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { prisma } from "@/lib/prisma";
+import { notFound, orm } from "@/lib/prisma";
 import { notificationSettingsSchema } from "@/lib/validation";
 import { notificationSettingsPayload } from "@/lib/notification-settings";
 import { audit } from "@/lib/audit";
@@ -17,10 +17,7 @@ const PUT = handler(async (req: NextRequest) => {
   await assertCsrf(req);
   const user = await requireUser();
   const body = await parseBody(req, notificationSettingsSchema);
-  await prisma.user.update({
-    where: { id: user.id },
-    data: { telegramChatId: body.telegramChatId, emailAlertsEnabled: body.emailAlertsEnabled },
-  });
+  await ((await orm.User.where({ id: user.id }).updateFirst({ telegramChatId: body.telegramChatId, emailAlertsEnabled: body.emailAlertsEnabled })) ?? notFound("User"));
   await audit({
     userId: user.id,
     category: "ACCOUNT",

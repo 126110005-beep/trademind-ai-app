@@ -5,20 +5,20 @@
   "description": "TradeMind AI - stock market research, backtesting and paper-trading platform for Indian equities (NSE/BSE). Demo/paper mode by default.",
   "scripts": {
     "dev": "next dev -p 3000",
-    "build": "node scripts/prepare-db.mjs && prisma generate && next build",
+    "build": "next build",
     "start": "next start -p 3000",
     "lint": "eslint src",
     "type-check": "tsc --noEmit",
-    "db:generate": "prisma generate",
-    "db:push": "prisma db push",
+    "db:generate": "prisma contract emit",
+    "db:push": "prisma db init --yes",
     "db:seed": "tsx prisma/seed.ts",
-    "postinstall": "prisma generate",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:db": "vitest run -c vitest.db.config.ts",
     "e2e": "tsx scripts/e2e-journey.ts",
-    "setup": "prisma db push && tsx prisma/seed.ts",
-    "test:e2e": "tsx scripts/e2e-journey.ts"
+    "setup": "prisma db init --yes && tsx prisma/seed.ts",
+    "test:e2e": "tsx scripts/e2e-journey.ts",
+    "contract:check": "prisma contract emit && git diff --exit-code -- src/prisma/contract.json src/prisma/contract.d.ts"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"
@@ -27,7 +27,7 @@
     "@fontsource-variable/ibm-plex-sans": "^5.2.6",
     "@fontsource-variable/inter": "^5.2.5",
     "@fontsource/ibm-plex-mono": "^5.2.6",
-    "@prisma/client": "6.19.3",
+    "@prisma/orm-postgres": "8.0.1",
     "@radix-ui/react-dialog": "^1.1.14",
     "@radix-ui/react-select": "^2.2.5",
     "@radix-ui/react-switch": "^1.2.5",
@@ -39,11 +39,13 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
+    "dotenv": "^18.0.10",
     "framer-motion": "^12.23.0",
     "lightweight-charts": "^5.0.0",
     "lucide-react": "^0.544.0",
     "next": "16.5.3",
     "nodemailer": "^10.6.11",
+    "pg": "^8.23.1",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "recharts": "^3.1.2",
@@ -53,13 +55,14 @@
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
+    "@types/pg": "^8.23.1",
     "@types/react": "^19.1.0",
     "@types/react-dom": "^19.1.0",
     "autoprefixer": "^10.4.20",
     "eslint": "^9.0.0",
     "eslint-config-next": "16.5.3",
     "postcss": "^8.4.49",
-    "prisma": "6.19.3",
+    "prisma": "8.0.1",
     "tailwindcss": "^3.4.17",
     "tailwindcss-animate": "^1.0.7",
     "tsx": "^4.20.0",
@@ -67,8 +70,6 @@
     "vitest": "^3.2.0"
   },
   "allowScripts": {
-    "@prisma/engines@6.19.3": true,
-    "prisma@6.19.3": true,
     "esbuild@0.28.2": true
   }
 }

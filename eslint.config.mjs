@@ -5,7 +5,8 @@ import reactHooks from "eslint-plugin-react-hooks";
 // ESLint 9 flat config. `next lint` was removed in Next 16, so this file
 // replaces .eslintrc.json and the `lint` script runs `eslint` directly.
 export default [
-  { ignores: [".next/**", "node_modules/**", "dist/**", "download/**", "coverage/**"] },
+  // src/prisma/contract.d.ts is emitted by `prisma contract emit`; it is not hand-edited.
+  { ignores: [".next/**", "node_modules/**", "dist/**", "download/**", "coverage/**", "src/prisma/contract.d.ts"] },
   ...coreWebVitals,
   ...typescript,
   {

@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { prisma } from "@/lib/prisma";
+import { orm } from "@/lib/prisma";
 import { ApiError, handler, jsonOk } from "@/lib/http";
 
 export const runtime = "nodejs";
@@ -11,10 +11,7 @@ const SLUG_RE = /^[a-z0-9-]{4,80}$/;
 const GET = handler(async (_req: NextRequest, ctx: { params: Promise<Record<string, string>> }) => {
   const { slug } = await ctx.params;
   if (!SLUG_RE.test(slug)) throw new ApiError(404, "NOT_FOUND", "Shared strategy not found");
-  const run = await prisma.backtestRun.findFirst({
-    where: { publicSlug: slug, isPublic: true },
-    select: { label: true, description: true, strategyId: true, createdAt: true, resultsJson: true, warningsJson: true },
-  });
+  const run = await orm.BacktestRun.where({ publicSlug: slug, isPublic: true }).select("label", "description", "strategyId", "createdAt", "resultsJson", "warningsJson").first();
   if (!run) throw new ApiError(404, "NOT_FOUND", "Shared strategy not found");
   return jsonOk({
     strategy: {

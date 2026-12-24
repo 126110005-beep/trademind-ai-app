@@ -26,10 +26,10 @@ jobs:
       - run: npm run lint
       - run: npm run type-check
       - run: npm test
+      - run: npm run contract:check
       - run: npm run build
         env:
           # Placeholders: the build only needs these to be present and well formed.
-          DATABASE_URL: file:./db/ci.db
           SESSION_SECRET: ci-only-session-secret-0123456789abcdef
           TOKEN_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
           NEXT_PUBLIC_SUPABASE_URL: http://localhost:54321
@@ -57,9 +57,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      # npm ci's postinstall generated the client from the SQLite schema.
-      # Switch the provider to Postgres, then regenerate before testing.
-      - run: node scripts/prepare-db.mjs
-      - run: npx prisma generate
-      - run: npx prisma db push
+      # Prisma 8 reads the checked-in contract directly. `db init` creates the
+      # schema on this fresh database and signs it with the contract hash.
+      - run: npx prisma db init --yes --no-advance-ref
       - run: npm run test:db

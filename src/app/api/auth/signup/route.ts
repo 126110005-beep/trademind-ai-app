@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { prisma } from "@/lib/prisma";
+import { orm } from "@/lib/prisma";
 import { ensureLocalUser } from "@/lib/auth/session";
 import { signupSchema } from "@/lib/validation";
 import { audit } from "@/lib/audit";
@@ -25,7 +25,7 @@ const POST = handler(async (req: NextRequest) => {
 
   // An existing local account must not be claimed by a new Supabase signup.
   // Its owner gets back in by signing in or with a password reset.
-  const existing = await prisma.user.findUnique({ where: { email: body.email } });
+  const existing = await orm.User.where({ email: body.email }).first();
   if (existing && !existing.deletedAt) {
     throw new ApiError(409, "EMAIL_EXISTS", 'An account with this email already exists. Sign in, or use "Forgot password".');
   }

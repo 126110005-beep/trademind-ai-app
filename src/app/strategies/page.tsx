@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Globe } from "lucide-react";
-import { prisma } from "@/lib/prisma";
+import { orm } from "@/lib/prisma";
+import { and } from "@prisma/orm-postgres/orm-client";
 import { Brand } from "@/components/brand";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -30,12 +31,11 @@ interface SharedItem {
 }
 
 export default async function SharedStrategiesPage() {
-  const runs = await prisma.backtestRun.findMany({
-    where: { isPublic: true, publicSlug: { not: null } },
-    orderBy: { createdAt: "desc" },
-    take: 60,
-    select: { label: true, description: true, strategyId: true, publicSlug: true, createdAt: true, resultsJson: true },
-  });
+  const runs = await orm.BacktestRun.where((m) => and(m.isPublic.eq(true), m.publicSlug.isNotNull()))
+    .orderBy((m) => m.createdAt.desc())
+    .limit(60)
+    .select("label", "description", "strategyId", "publicSlug", "createdAt", "resultsJson")
+    .all();
 
   const items: SharedItem[] = [];
   for (const run of runs) {

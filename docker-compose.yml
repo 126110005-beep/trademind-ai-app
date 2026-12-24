@@ -23,7 +23,7 @@ services:
       DATA_SOURCE: yahoo
     volumes:
       - app-db:/app/db
-    command: sh -c "npx prisma db push && npx tsx prisma/seed.ts && npm run start"
+    command: sh -c "npx prisma db init --yes && npx tsx prisma/seed.ts && npm run start"
 
   # Optional: local Postgres for Supabase-parity testing.
   # Usage: docker compose --profile postgres up

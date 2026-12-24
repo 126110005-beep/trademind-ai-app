@@ -1,6 +1,6 @@
 import type { User as AuthUser } from "@supabase/supabase-js";
-import type { User as LocalUser } from "@prisma/client";
-import { prisma } from "@/lib/prisma";
+import type { User as LocalUser } from "@/lib/db-types";
+import { db, orm } from "@/lib/prisma";
 import { hmac, randomToken, safeEqual } from "@/lib/crypto";
 import { ensureUserDefaults } from "@/lib/orders/service";
 import { verifyPassword } from "@/lib/auth/password";
@@ -70,9 +70,7 @@ function displayName(authUser: AuthUser): string {
  * Moves a pre-Supabase local account (and all its rows) to the Supabase Auth
  * user id, so existing app data stays attached after the upgrade.
  *
- * Uses a batch transaction (single round-trip) instead of an interactive
- * callback transaction: Supabase's transaction pooler can drop interactive
- * transactions with "Transaction not found".
+ * Runs in one transaction: if any step fails, nothing is moved.
  */
 async function rekeyLegacyUser(
   legacy: LocalUser,
@@ -81,45 +79,45 @@ async function rekeyLegacyUser(
   metaName: string
 ): Promise<LocalUser> {
   const email = legacy.email.toLowerCase();
-  const ops = [
-    prisma.user.create({
-      data: {
-        id: newId,
-        email: `migrating-${newId}@pending.local`,
-        passwordHash: "",
-        name: metaName || legacy.name,
-        emailVerified: verified || legacy.emailVerified,
-        riskAcknowledgedAt: legacy.riskAcknowledgedAt,
-        riskVersion: legacy.riskVersion,
-        killSwitch: legacy.killSwitch,
-        telegramChatId: legacy.telegramChatId,
-        emailAlertsEnabled: legacy.emailAlertsEnabled,
-        createdAt: legacy.createdAt,
-      },
-    }),
-    prisma.session.deleteMany({ where: { userId: legacy.id } }),
-    prisma.verificationToken.deleteMany({ where: { userId: legacy.id } }),
-    prisma.watchlist.updateMany({ where: { userId: legacy.id }, data: { userId: newId } }),
-    prisma.backtestRun.updateMany({ where: { userId: legacy.id }, data: { userId: newId } }),
-    prisma.savedStrategy.updateMany({ where: { userId: legacy.id }, data: { userId: newId } }),
-    prisma.order.updateMany({ where: { userId: legacy.id }, data: { userId: newId } }),
-    prisma.fill.updateMany({ where: { userId: legacy.id }, data: { userId: newId } }),
-    prisma.position.updateMany({ where: { userId: legacy.id }, data: { userId: newId } }),
-    prisma.portfolioAccount.updateMany({ where: { userId: legacy.id }, data: { userId: newId } }),
-    prisma.auditLog.updateMany({ where: { userId: legacy.id }, data: { userId: newId } }),
-    prisma.alert.updateMany({ where: { userId: legacy.id }, data: { userId: newId } }),
-    prisma.notification.updateMany({ where: { userId: legacy.id }, data: { userId: newId } }),
-    prisma.riskSetting.updateMany({ where: { userId: legacy.id }, data: { userId: newId } }),
-    prisma.brokerConnection.updateMany({ where: { userId: legacy.id }, data: { userId: newId } }),
-    prisma.user.delete({ where: { id: legacy.id } }),
-    prisma.user.update({
-      where: { id: newId },
-      // Both columns are unique, so they are free only once the old row is gone.
-      data: { email, emailVerified: verified || legacy.emailVerified, webhookToken: legacy.webhookToken },
-    }),
-  ];
-  const results = await prisma.$transaction(ops);
-  return results[results.length - 1] as LocalUser;
+  return db.transaction(async (tx) => {
+    const o = tx.orm.public;
+    await o.User.create({
+      id: newId,
+      email: `migrating-${newId}@pending.local`,
+      passwordHash: "",
+      name: metaName || legacy.name,
+      emailVerified: verified || legacy.emailVerified,
+      riskAcknowledgedAt: legacy.riskAcknowledgedAt,
+      riskVersion: legacy.riskVersion,
+      killSwitch: legacy.killSwitch,
+      telegramChatId: legacy.telegramChatId,
+      emailAlertsEnabled: legacy.emailAlertsEnabled,
+      createdAt: legacy.createdAt,
+    });
+    await o.Session.where({ userId: legacy.id }).deleteAll();
+    await o.VerificationToken.where({ userId: legacy.id }).deleteAll();
+    await o.Watchlist.where({ userId: legacy.id }).updateAll({ userId: newId });
+    await o.BacktestRun.where({ userId: legacy.id }).updateAll({ userId: newId });
+    await o.SavedStrategy.where({ userId: legacy.id }).updateAll({ userId: newId });
+    await o.Order.where({ userId: legacy.id }).updateAll({ userId: newId });
+    await o.Fill.where({ userId: legacy.id }).updateAll({ userId: newId });
+    await o.Position.where({ userId: legacy.id }).updateAll({ userId: newId });
+    await o.PortfolioAccount.where({ userId: legacy.id }).updateAll({ userId: newId });
+    await o.AuditLog.where({ userId: legacy.id }).updateAll({ userId: newId });
+    await o.Alert.where({ userId: legacy.id }).updateAll({ userId: newId });
+    await o.Notification.where({ userId: legacy.id }).updateAll({ userId: newId });
+    await o.RiskSetting.where({ userId: legacy.id }).updateAll({ userId: newId });
+    await o.BrokerConnection.where({ userId: legacy.id }).updateAll({ userId: newId });
+    await o.User.where({ id: legacy.id }).deleteAll();
+    // Both columns are unique, so they are free only once the old row is gone.
+    const moved = await o.User.where({ id: newId }).updateFirst({
+      email,
+      emailVerified: verified || legacy.emailVerified,
+      webhookToken: legacy.webhookToken,
+    });
+    if (!moved) throw new Error("Account move failed: new user row missing");
+    return moved;
+  });
 }
 
 /**
@@ -141,23 +139,22 @@ export async function ensureLocalUser(
   const verified = !!authUser.email_confirmed_at;
   const metaName = displayName(authUser);
 
-  const byId = await prisma.user.findUnique({ where: { id: authUser.id } });
+  const byId = await orm.User.where({ id: authUser.id }).first();
   if (byId) {
     if (byId.deletedAt) return byId;
     if (byId.email !== email || byId.emailVerified !== verified || (!byId.name && metaName)) {
-      return prisma.user.update({
-        where: { id: byId.id },
-        data: {
-          email,
-          emailVerified: verified,
-          ...(byId.name || !metaName ? {} : { name: metaName }),
-        },
+      const updated = await orm.User.where({ id: byId.id }).updateFirst({
+        email,
+        emailVerified: verified,
+        ...(byId.name || !metaName ? {} : { name: metaName }),
       });
+      if (!updated) throw new Error("User row disappeared during update");
+      return updated;
     }
     return byId;
   }
 
-  const byEmail = await prisma.user.findUnique({ where: { email } });
+  const byEmail = await orm.User.where({ email }).first();
   if (byEmail) {
     if (byEmail.deletedAt) return byEmail;
     if (authUser.app_metadata?.[LEGACY_OWNER_KEY] !== byEmail.id && !emailProofIsValid(opts.emailProof, byEmail)) {
@@ -168,14 +165,12 @@ export async function ensureLocalUser(
     return moved;
   }
 
-  const created = await prisma.user.create({
-    data: {
-      id: authUser.id,
-      email,
-      passwordHash: "",
-      name: metaName,
-      emailVerified: verified,
-    },
+  const created = await orm.User.create({
+    id: authUser.id,
+    email,
+    passwordHash: "",
+    name: metaName,
+    emailVerified: verified,
   });
   await ensureUserDefaults(created.id);
   return created;
@@ -223,7 +218,7 @@ export async function migrateLegacyAuthAccount(
 ): Promise<boolean> {
   const admin = createSupabaseAdminClient();
   if (!admin) return false;
-  const legacy = await prisma.user.findUnique({ where: { email } });
+  const legacy = await orm.User.where({ email }).first();
   if (!legacy || legacy.deletedAt || !legacy.passwordHash.startsWith("$2")) return false;
   const ok = await verifyPassword(password, legacy.passwordHash).catch(() => false);
   if (!ok) return false;

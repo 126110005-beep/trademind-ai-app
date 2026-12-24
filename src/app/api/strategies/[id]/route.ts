@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { prisma } from "@/lib/prisma";
+import { notFound, orm } from "@/lib/prisma";
 import { savedStrategyPatchSchema } from "@/lib/validation";
 import { audit } from "@/lib/audit";
 import { ApiError, assertCsrf, handler, jsonOk, parseBody, requireUser } from "@/lib/http";
@@ -12,7 +12,7 @@ const PATCH = handler(async (req: NextRequest, ctx: { params: Promise<Record<str
   await assertCsrf(req);
   const user = await requireUser();
   const { id } = await ctx.params;
-  const saved = await prisma.savedStrategy.findUnique({ where: { id } });
+  const saved = await orm.SavedStrategy.where({ id }).first();
   if (!saved || saved.userId !== user.id) throw new ApiError(404, "NOT_FOUND", "Saved strategy not found");
 
   const body = await parseBody(req, savedStrategyPatchSchema);
@@ -28,7 +28,7 @@ const PATCH = handler(async (req: NextRequest, ctx: { params: Promise<Record<str
       data.autoPaper = false;
     }
   }
-  const updated = await prisma.savedStrategy.update({ where: { id }, data });
+  const updated = await ((await orm.SavedStrategy.where({ id }).updateFirst(data)) ?? notFound("SavedStrategy"));
   await audit({
     userId: user.id,
     category: "STRATEGY",
@@ -43,9 +43,9 @@ const DELETE = handler(async (req: NextRequest, ctx: { params: Promise<Record<st
   await assertCsrf(req);
   const user = await requireUser();
   const { id } = await ctx.params;
-  const saved = await prisma.savedStrategy.findUnique({ where: { id } });
+  const saved = await orm.SavedStrategy.where({ id }).first();
   if (!saved || saved.userId !== user.id) throw new ApiError(404, "NOT_FOUND", "Saved strategy not found");
-  await prisma.savedStrategy.delete({ where: { id } });
+  await ((await orm.SavedStrategy.where({ id }).deleteFirst()) ?? notFound("SavedStrategy"));
   await audit({ userId: user.id, category: "STRATEGY", action: "STRATEGY.DELETE", target: saved.id, detail: { symbol: saved.symbol } });
   return jsonOk({ ok: true });
 });

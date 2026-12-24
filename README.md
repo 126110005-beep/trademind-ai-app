@@ -42,10 +42,7 @@ the cron tick. It writes rows, so it only accepts a database on your own machine
 ```bash
 docker run --rm -d -p 5433:5432 -e POSTGRES_HOST_AUTH_METHOD=trust postgres:17-alpine
 export DATABASE_URL=postgresql://postgres@127.0.0.1:5433/postgres
-node scripts/prepare-db.mjs && npx prisma db push && npm run test:db
-
-unset DATABASE_URL    # back to SQLite; also undoes the edit to prisma/schema.prisma
-node scripts/prepare-db.mjs && npx prisma generate
+npx prisma db init --yes --no-advance-ref && npm run test:db
 ```
 
 ## What's inside
@@ -89,7 +86,7 @@ src/
     auth/                  session + password
     client/                CSRF-aware fetch helper
   proxy.ts                 session refresh and anonymous CSRF cookie
-prisma/                    schema + deterministic seed
+prisma/                    deterministic seed (schema: src/prisma/contract.prisma)
 tests/                     vitest unit/integration tests
 scripts/e2e-journey.ts     38-check HTTP journey test
 docs/                      ASSUMPTIONS.md, DEPLOY.md, API.md

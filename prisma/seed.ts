@@ -1,7 +1,7 @@
 /* eslint-disable no-console */
-import { PrismaClient } from "@prisma/client";
 import { DEMO_INSTRUMENTS, generateDemoCandles } from "../src/lib/market/demo-data";
 import { fetchYahooCandles } from "../src/lib/market/yahoo";
+import { db, orm } from "../src/lib/prisma";
 
 /**
  * Seeds the universe: instruments + ~5 years of daily OHLCV candles per symbol.
@@ -10,15 +10,12 @@ import { fetchYahooCandles } from "../src/lib/market/yahoo";
  * YAHOO_LIVE. Set DATA_SOURCE=demo to seed the deterministic simulated
  * dataset (DEMO_SIMULATED) instead. Safe to re-run.
  */
-const prisma = new PrismaClient();
 const useDemo = process.env.DATA_SOURCE === "demo";
 const SOURCE = useDemo ? "DEMO_SIMULATED" : "YAHOO_LIVE";
 
 async function seedInstrument(symbol: string) {
   const inst = DEMO_INSTRUMENTS.find((i) => i.symbol === symbol)!;
-  await prisma.instrument.upsert({
-    where: { symbol: inst.symbol },
-    create: {
+  await orm.Instrument.upsert({ create: {
       symbol: inst.symbol,
       name: inst.name,
       exchange: inst.exchange,
@@ -27,15 +24,13 @@ async function seedInstrument(symbol: string) {
       lotSize: 1,
       tickSize: 0.05,
       dataSource: SOURCE,
-    },
-    update: {
+    }, update: {
       name: inst.name,
       exchange: inst.exchange,
       sector: inst.sector,
       isIndex: inst.isIndex,
       dataSource: SOURCE,
-    },
-  });
+    }, conflictOn: ["symbol"] });
 
   let candles;
   try {
@@ -50,10 +45,7 @@ async function seedInstrument(symbol: string) {
   }
 
   const lastDate = candles[candles.length - 1].ts;
-  const existing = await prisma.candle.findFirst({
-    where: { symbol: inst.symbol },
-    orderBy: { ts: "desc" },
-  });
+  const existing = await orm.Candle.where({ symbol: inst.symbol }).orderBy((m) => m.ts.desc()).first();
   if (
     existing &&
     existing.source === SOURCE &&
@@ -62,7 +54,7 @@ async function seedInstrument(symbol: string) {
     return; // already up to date
   }
 
-  await prisma.candle.deleteMany({ where: { symbol: inst.symbol } });
+  await orm.Candle.where({ symbol: inst.symbol }).deleteAll();
   const rows = candles.map((c) => ({
     symbol: inst.symbol,
     ts: new Date(c.ts + "T00:00:00.000Z"),
@@ -75,7 +67,7 @@ async function seedInstrument(symbol: string) {
   }));
   // chunked createMany to stay within SQLite parameter limits
   for (let i = 0; i < rows.length; i += 500) {
-    await prisma.candle.createMany({ data: rows.slice(i, i + 500) });
+    await orm.Candle.createAll(rows.slice(i, i + 500));
   }
 }
 
@@ -108,4 +100,4 @@ main()
     console.error(e);
     process.exit(1);
   })
-  .finally(() => prisma.$disconnect());
+  .finally(() => db.close());

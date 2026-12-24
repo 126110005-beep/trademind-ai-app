@@ -1,4 +1,5 @@
-import { prisma } from "@/lib/prisma";
+import { orm } from "@/lib/prisma";
+import { and } from "@prisma/orm-postgres/orm-client";
 import { isDemoMode } from "@/lib/env";
 import { getQuotes, getMarketStatus } from "@/lib/market/data";
 import { refreshOpenOrders } from "@/lib/orders/service";
@@ -10,19 +11,19 @@ export const dynamic = "force-dynamic";
 const GET = handler(async () => {
   const user = await requireUser();
   await refreshOpenOrders(user.id);
-  const account = await prisma.portfolioAccount.findUnique({ where: { userId: user.id } });
-  const positions = await prisma.position.findMany({ where: { userId: user.id } });
-  const orders = await prisma.order.findMany({
-    where: { userId: user.id, status: { in: ["PENDING_SUBMIT", "SUBMITTED", "ACCEPTED", "PARTIALLY_FILLED"] } },
-    orderBy: { createdAt: "desc" },
-    take: 50,
-  });
-  const recentFills = await prisma.fill.findMany({
-    where: { userId: user.id },
-    orderBy: { at: "desc" },
-    take: 20,
-    include: { order: { select: { symbol: true, side: true, mode: true } } },
-  });
+  const account = await orm.PortfolioAccount.where({ userId: user.id }).first();
+  const positions = await orm.Position.where({ userId: user.id }).all();
+  const orders = await orm.Order.where((m) =>
+    and(m.userId.eq(user.id), m.status.in(["PENDING_SUBMIT", "SUBMITTED", "ACCEPTED", "PARTIALLY_FILLED"]))
+  )
+    .orderBy((m) => m.createdAt.desc())
+    .limit(50)
+    .all();
+  const recentFills = await orm.Fill.where({ userId: user.id })
+    .orderBy((m) => m.at.desc())
+    .limit(20)
+    .include("order")
+    .all();
 
   const symbols = [...new Set(positions.filter((p) => p.quantity !== 0).map((p) => p.symbol))];
   const quotes = symbols.length ? await getQuotes(symbols) : [];
@@ -49,7 +50,7 @@ const GET = handler(async () => {
       };
     });
 
-  const instruments = await prisma.instrument.findMany({ where: { symbol: { in: symbols } } });
+  const instruments = symbols.length ? await orm.Instrument.where((m) => m.symbol.in(symbols)).all() : [];
   const sectorMap = new Map(instruments.map((i) => [i.symbol, i.sector]));
   const sectorExposure: Record<string, number> = {};
   for (const p of valued) {

@@ -1,4 +1,4 @@
-import { prisma } from "@/lib/prisma";
+import { orm } from "@/lib/prisma";
 import { audit } from "@/lib/audit";
 import { handler, jsonOk, requireUser } from "@/lib/http";
 
@@ -13,14 +13,14 @@ const GET = handler(async () => {
   const user = await requireUser();
   const [profile, watchlists, backtests, orders, fills, positions, alerts, auditLogs] =
     await Promise.all([
-      prisma.user.findUnique({ where: { id: user.id }, select: { id: true, email: true, name: true, createdAt: true, riskAcknowledgedAt: true, riskVersion: true } }),
-      prisma.watchlist.findMany({ where: { userId: user.id }, include: { items: true } }),
-      prisma.backtestRun.findMany({ where: { userId: user.id }, select: { id: true, label: true, strategyId: true, paramsJson: true, createdAt: true } }),
-      prisma.order.findMany({ where: { userId: user.id } }),
-      prisma.fill.findMany({ where: { userId: user.id } }),
-      prisma.position.findMany({ where: { userId: user.id } }),
-      prisma.alert.findMany({ where: { userId: user.id } }),
-      prisma.auditLog.findMany({ where: { userId: user.id }, orderBy: { createdAt: "desc" }, take: 1000 }),
+      orm.User.where({ id: user.id }).select("id", "email", "name", "createdAt", "riskAcknowledgedAt", "riskVersion").first(),
+      orm.Watchlist.where({ userId: user.id }).include("items").all(),
+      orm.BacktestRun.where({ userId: user.id }).select("id", "label", "strategyId", "paramsJson", "createdAt").all(),
+      orm.Order.where({ userId: user.id }).all(),
+      orm.Fill.where({ userId: user.id }).all(),
+      orm.Position.where({ userId: user.id }).all(),
+      orm.Alert.where({ userId: user.id }).all(),
+      orm.AuditLog.where({ userId: user.id }).orderBy((m) => m.createdAt.desc()).limit(1000).all(),
     ]);
   await audit({ userId: user.id, category: "ACCOUNT", action: "ACCOUNT.DATA_EXPORTED" });
   return jsonOk(

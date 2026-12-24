@@ -1,5 +1,5 @@
-import type { SavedStrategy, User } from "@prisma/client";
-import { prisma } from "@/lib/prisma";
+import type { SavedStrategy, User } from "@/lib/db-types";
+import { notFound, orm } from "@/lib/prisma";
 import { audit } from "@/lib/audit";
 import { logger } from "@/lib/log";
 import { getCandles, getQuotes } from "@/lib/market/data";
@@ -53,13 +53,13 @@ export async function defaultPaperQuantity(
   price: number
 ): Promise<number> {
   if (side === "SELL") {
-    const positions = await prisma.position.findMany({ where: { userId, symbol, product: "DELIVERY" } });
+    const positions = await orm.Position.where({ userId, symbol, product: "DELIVERY" }).all();
     return Math.max(0, positions.reduce((a, p) => a + Math.max(0, p.quantity), 0));
   }
   if (!Number.isFinite(price) || price <= 0) return 0;
   const [settings, account] = await Promise.all([
-    prisma.riskSetting.findUnique({ where: { userId } }),
-    prisma.portfolioAccount.findUnique({ where: { userId } }),
+    orm.RiskSetting.where({ userId }).first(),
+    orm.PortfolioAccount.where({ userId }).first(),
   ]);
   const maxOrder = settings?.maxOrderValue ?? 100000;
   const cash = account?.cash ?? 0;
@@ -129,7 +129,7 @@ export function sessionUserFromRow(u: User): SessionUser {
  * fires. Idempotent per bar (bar date + side) so reruns never double-trade.
  */
 export async function runAutoPaperStrategies(): Promise<{ evaluated: number; orders: number; skipped: number; errors: number }> {
-  const strategies = await prisma.savedStrategy.findMany({ where: { autoPaper: true }, take: 100 });
+  const strategies = await orm.SavedStrategy.where({ autoPaper: true }).limit(100).all();
   const summary = { evaluated: 0, orders: 0, skipped: 0, errors: 0 };
   if (strategies.length === 0) return summary;
   const today = istToday();
@@ -146,7 +146,7 @@ export async function runAutoPaperStrategies(): Promise<{ evaluated: number; ord
 
   for (const saved of strategies) {
     try {
-      const user = await prisma.user.findUnique({ where: { id: saved.userId } });
+      const user = await orm.User.where({ id: saved.userId }).first();
       if (!user || user.deletedAt || !user.emailVerified || user.killSwitch || !saved.symbol) continue;
       const built = strategyFromSaved(saved);
       if (!built) continue;
@@ -168,14 +168,11 @@ export async function runAutoPaperStrategies(): Promise<{ evaluated: number; ord
       summary.evaluated++;
       // Saved only once the signal has been dealt with: if this run dies before
       // that, the next one picks the bar up again.
-      const markBarDone = () =>
-        prisma.savedStrategy.update({
-          where: { id: saved.id },
-          data: { lastAutoBar: barTs, lastAutoAt: new Date() },
-        });
+      const markBarDone = async () =>
+        ((await orm.SavedStrategy.where({ id: saved.id }).updateFirst({ lastAutoBar: barTs, lastAutoAt: new Date() })) ?? notFound("SavedStrategy"));
       const orderKey = `auto-${saved.id}-${barTs}-${sig?.side}`;
       // An earlier run may have placed the order and stopped before saving.
-      if (!sig || (await prisma.order.findUnique({ where: { idempotencyKey: orderKey }, select: { id: true } }))) {
+      if (!sig || (await orm.Order.where({ idempotencyKey: orderKey }).select("id").first())) {
         await markBarDone();
         continue;
       }

@@ -2,8 +2,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
 
 const mocks = vi.hoisted(() => ({
-  findUnique: vi.fn(),
-  update: vi.fn(),
+  userFirst: vi.fn(),
+  userUpdateFirst: vi.fn(),
+  userWhere: vi.fn(),
   assertCsrf: vi.fn(),
   requireUser: vi.fn(),
   audit: vi.fn(),
@@ -14,7 +15,17 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/prisma", () => ({
-  prisma: { user: { findUnique: mocks.findUnique, update: mocks.update } },
+  notFound: (model: string) => {
+    throw new Error(`${model} not found`);
+  },
+  orm: {
+    User: {
+      where: (...args: unknown[]) => {
+        mocks.userWhere(...args);
+        return { first: mocks.userFirst, updateFirst: mocks.userUpdateFirst };
+      },
+    },
+  },
 }));
 vi.mock("@/lib/http", () => ({
   assertCsrf: mocks.assertCsrf,
@@ -56,12 +67,12 @@ describe("TradingView webhook credentials", () => {
     const response = await tradingViewPost(request);
 
     expect(response.status).toBe(401);
-    expect(mocks.findUnique).not.toHaveBeenCalled();
+    expect(mocks.userWhere).not.toHaveBeenCalled();
   });
 
   it("looks up JSON-body tokens by their hash", async () => {
     const token = "tmwh_body-secret-token";
-    mocks.findUnique.mockResolvedValue({
+    mocks.userFirst.mockResolvedValue({
       id: "user-id",
       deletedAt: null,
       emailVerified: false,
@@ -75,13 +86,12 @@ describe("TradingView webhook credentials", () => {
     const response = await tradingViewPost(request);
 
     expect(response.status).toBe(403);
-    expect(mocks.findUnique).toHaveBeenCalledWith({
-      where: { webhookToken: hashToken(token) },
-    });
+    expect(mocks.userWhere).toHaveBeenCalledWith({ webhookToken: hashToken(token) });
   });
 
   it("returns a generated token once and stores only its hash", async () => {
     const user = { id: "user-id" };
+    mocks.userUpdateFirst.mockResolvedValue({ id: user.id });
     const settings = {
       webhookConfigured: true,
       webhookUrl: "http://localhost:3000/api/webhooks/tradingview",
@@ -97,10 +107,8 @@ describe("TradingView webhook credentials", () => {
 
     expect(response.status).toBe(200);
     expect(body.webhookToken).toMatch(/^tmwh_/);
-    expect(mocks.update).toHaveBeenCalledWith({
-      where: { id: user.id },
-      data: { webhookToken: hashToken(body.webhookToken) },
-    });
+    expect(mocks.userWhere).toHaveBeenCalledWith({ id: user.id });
+    expect(mocks.userUpdateFirst).toHaveBeenCalledWith({ webhookToken: hashToken(body.webhookToken) });
     expect(body.webhookUrl).toBe(settings.webhookUrl);
   });
 });

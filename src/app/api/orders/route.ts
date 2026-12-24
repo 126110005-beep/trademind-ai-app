@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
-import { prisma } from "@/lib/prisma";
+import { orm } from "@/lib/prisma";
+import { and } from "@prisma/orm-postgres/orm-client";
 import { orderSchema, orderStatusFilterSchema } from "@/lib/validation";
 import { placeOrder, refreshOpenOrders } from "@/lib/orders/service";
 import { audit } from "@/lib/audit";
@@ -79,12 +80,13 @@ const GET = handler(async (req: NextRequest) => {
   await refreshOpenOrders(user.id);
   const status = req.nextUrl.searchParams.get("status");
   const statusFilter = status ? orderStatusFilterSchema.parse(status) : undefined;
-  const orders = await prisma.order.findMany({
-    where: { userId: user.id, ...(statusFilter ? { status: statusFilter } : {}) },
-    orderBy: { createdAt: "desc" },
-    take: 100,
-    include: { fills: true },
-  });
+  const orders = await orm.Order.where((m) =>
+    and(m.userId.eq(user.id), ...(statusFilter ? [m.status.eq(statusFilter)] : []))
+  )
+    .orderBy((m) => m.createdAt.desc())
+    .limit(100)
+    .include("fills")
+    .all();
   return jsonOk({
     orders: orders.map((o) => ({
       id: o.id,

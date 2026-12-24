@@ -1,5 +1,5 @@
 import { vi } from "vitest";
-import { prisma } from "@/lib/prisma";
+import { notFound, orm } from "@/lib/prisma";
 import { sealToken } from "@/lib/crypto";
 import { getQuotes } from "@/lib/market/data";
 import { resetUpstoxInstruments } from "@/lib/market/upstox-instruments";
@@ -10,26 +10,16 @@ let seq = 0;
 export const uniqueKey = () => `test-${Date.now()}-${++seq}-${Math.random().toString(36).slice(2)}`;
 
 export async function createUser(over: { killSwitch?: boolean } = {}): Promise<SessionUser> {
-  const u = await prisma.user.create({
-    data: { email: `${uniqueKey()}@test.local`, emailVerified: true, ...over },
-  });
+  const u = await orm.User.create({ email: `${uniqueKey()}@test.local`, emailVerified: true, ...over });
   await ensureUserDefaults(u.id);
   return { ...u, riskAcknowledgedAt: null };
 }
 
 /** Gives RELIANCE one candle and returns its current demo price. */
 export async function seedReliance(): Promise<number> {
-  await prisma.instrument.upsert({
-    where: { symbol: "RELIANCE" },
-    create: { symbol: "RELIANCE", name: "Reliance Industries", exchange: "NSE" },
-    update: {},
-  });
+  await orm.Instrument.upsert({ create: { symbol: "RELIANCE", name: "Reliance Industries", exchange: "NSE" }, update: {}, conflictOn: ["symbol"] });
   const ts = new Date("2026-12-22T00:00:00Z");
-  await prisma.candle.upsert({
-    where: { symbol_ts: { symbol: "RELIANCE", ts } },
-    create: { symbol: "RELIANCE", ts, open: 1300, high: 1300, low: 1300, close: 1300, volume: 1 },
-    update: {},
-  });
+  await orm.Candle.upsert({ create: { symbol: "RELIANCE", ts, open: 1300, high: 1300, low: 1300, close: 1300, volume: 1 }, update: {}, conflictOn: ["symbol", "ts"] });
   return (await getQuotes(["RELIANCE"]))[0].lastPrice;
 }
 
@@ -48,15 +38,12 @@ export const paperLimit = (over: Partial<PlaceOrderInput> = {}): PlaceOrderInput
 
 export async function connectUpstox(userId: string): Promise<void> {
   const t = sealToken("access-token");
-  await prisma.brokerConnection.update({
-    where: { userId },
-    data: { status: "CONNECTED", tokenCipher: t.cipher, tokenIv: t.iv, tokenTag: t.tag },
-  });
+  await ((await orm.BrokerConnection.where({ userId }).updateFirst({ status: "CONNECTED", tokenCipher: t.cipher, tokenIv: t.iv, tokenTag: t.tag })) ?? notFound("BrokerConnection"));
 }
 
 /** Lets the reconciler pick up an order now; it skips orders younger than 60s. */
 export async function ageOrder(id: string, ms = 5 * 60_000): Promise<void> {
-  await prisma.order.update({ where: { id }, data: { createdAt: new Date(Date.now() - ms) } });
+  await ((await orm.Order.where({ id }).updateFirst({ createdAt: new Date(Date.now() - ms) })) ?? notFound("Order"));
 }
 
 export const json = (body: unknown, status = 200) =>

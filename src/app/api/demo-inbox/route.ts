@@ -1,5 +1,6 @@
 import { NextRequest } from "next/server";
-import { prisma } from "@/lib/prisma";
+import { orm } from "@/lib/prisma";
+import { and } from "@prisma/orm-postgres/orm-client";
 import { isDemoMode } from "@/lib/env";
 import { enforceRateLimit, handler, jsonOk, requireUser } from "@/lib/http";
 
@@ -20,11 +21,12 @@ const GET = handler(async (req: NextRequest) => {
   if (!email || email !== user.email.toLowerCase()) {
     return jsonOk({ demo: true, items: [] });
   }
-  const tokens = await prisma.verificationToken.findMany({
-    where: { userId: user.id, usedAt: null, expiresAt: { gt: new Date() } },
-    orderBy: { createdAt: "desc" },
-    take: 5,
-  });
+  const tokens = await orm.VerificationToken.where((m) =>
+    and(m.userId.eq(user.id), m.usedAt.isNull(), m.expiresAt.gt(new Date()))
+  )
+    .orderBy((m) => m.createdAt.desc())
+    .limit(5)
+    .all();
   // We cannot reconstruct the original random tokens (only hashes are kept),
   // so for DEMO purposes links are re-issued deterministically per row id is
   // not possible — instead we report purposes; the signup/forgot flows return

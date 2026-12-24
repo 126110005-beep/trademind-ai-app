@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation";
-import { prisma } from "@/lib/prisma";
+import { orm } from "@/lib/prisma";
 import { PublicStrategyView } from "@/components/shell/public-strategy-view";
 import type { BacktestResult } from "@/lib/engine/types";
 
@@ -8,10 +8,7 @@ export const dynamic = "force-dynamic";
 export default async function SharedStrategyPage({ params }: { params: Promise<{ slug: string }> }) {
   const { slug } = await params;
   if (!/^[a-z0-9-]{4,80}$/.test(slug)) notFound();
-  const run = await prisma.backtestRun.findFirst({
-    where: { publicSlug: slug, isPublic: true },
-    select: { label: true, description: true, strategyId: true, createdAt: true, resultsJson: true, warningsJson: true },
-  });
+  const run = await orm.BacktestRun.where({ publicSlug: slug, isPublic: true }).select("label", "description", "strategyId", "createdAt", "resultsJson", "warningsJson").first();
   if (!run) notFound();
 
   let result: BacktestResult;

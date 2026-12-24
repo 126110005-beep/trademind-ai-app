@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { prisma } from "@/lib/prisma";
+import { notFound, orm } from "@/lib/prisma";
 import { audit } from "@/lib/audit";
 import { ApiError, assertCsrf, handler, jsonOk, requireUser } from "@/lib/http";
 
@@ -11,11 +11,11 @@ const DELETE = handler(async (req: NextRequest, ctx: { params: Promise<Record<st
   await assertCsrf(req);
   const user = await requireUser();
   const { id } = await ctx.params;
-  const list = await prisma.watchlist.findUnique({ where: { id } });
+  const list = await orm.Watchlist.where({ id }).first();
   if (!list || list.userId !== user.id) {
     throw new ApiError(404, "NOT_FOUND", "Watchlist not found");
   }
-  await prisma.watchlist.delete({ where: { id } });
+  await ((await orm.Watchlist.where({ id }).deleteFirst()) ?? notFound("Watchlist"));
   await audit({ userId: user.id, category: "WATCHLIST", action: "WATCHLIST.DELETE", target: id });
   return jsonOk({ ok: true });
 });
